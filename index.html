@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="es-CO" class="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <script>
+      (function () {
+        var isNoise = function (src, stack, msg) {
+          var s = (src || '') + '\n' + (stack || '') + '\n' + (msg || '');
+          return (
+            s.indexOf('chrome-extension://') !== -1 ||
+            s.indexOf('moz-extension://') !== -1 ||
+            s.indexOf('safari-extension://') !== -1 ||
+            s.indexOf('safari-web-extension://') !== -1 ||
+            s.indexOf('Failed to connect to MetaMask') !== -1 ||
+            s.indexOf('WebSocket closed without opened') !== -1
+          );
+        };
+        window.addEventListener(
+          'error',
+          function (e) {
+            var err = e.error;
+            if (isNoise(e.filename, err && err.stack, e.message || (err && err.message))) {
+              e.preventDefault();
+              e.stopImmediatePropagation();
+            }
+          },
+          true
+        );
+        window.addEventListener(
+          'unhandledrejection',
+          function (e) {
+            var r = e.reason;
+            var msg = typeof r === 'string' ? r : r && r.message;
+            var stk = r && typeof r === 'object' ? r.stack : '';
+            if (isNoise('', stk, msg)) {
+              e.preventDefault();
+              e.stopImmediatePropagation();
+            }
+          },
+          true
+        );
+      })();
+    </script>
+    <title>SelloClub — Tarjetas de Sellos Digitales</title>
+    <meta name="description" content="Plataforma PWA multi-rol para gestión y fidelización con tarjetas de sellos digitales." />
+    <meta property="og:title" content="SelloClub — Tarjetas de Sellos Digitales" />
+    <meta property="og:description" content="Plataforma PWA multi-rol para gestión y fidelización con tarjetas de sellos digitales." />
+    <meta property="og:type" content="website" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="theme-color" content="#0E0E0E" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="SelloClub" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <link rel="icon" type="image/svg+xml" href="/icon.svg" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap"
+      rel="stylesheet"
+    />
+  </head>
+  <body class="bg-[#0E0E0E] text-white antialiased selection:bg-[#2F6BFF]/30 selection:text-white">
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

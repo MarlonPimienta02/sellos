@@ -1,0 +1,241 @@
+{
+  "entities": {
+    "AdminUser": {
+      "title": "AdminUser",
+      "description": "Platform administrator registry document.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "maxLength": 200 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "createdAt"]
+    },
+    "AdminInvite": {
+      "title": "AdminInvite",
+      "description": "Email grants created by admins to authorize new admin accounts.",
+      "type": "object",
+      "properties": {
+        "email": { "type": "string", "format": "email", "maxLength": 200 },
+        "addedByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["email", "addedByUid", "createdAt"]
+    },
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Public user role and workspace assignment without PII.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "role": { "type": "string", "enum": ["admin", "negocio", "cliente"] },
+        "businessId": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "role", "createdAt", "updatedAt"]
+    },
+    "UserPrivateInfo": {
+      "title": "UserPrivateInfo",
+      "description": "Isolated PII for user contact details.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "maxLength": 200 },
+        "phone": { "type": "string", "maxLength": 32 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "updatedAt"]
+    },
+    "Business": {
+      "title": "Business",
+      "description": "Subscribed merchant account and stamp card configuration.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "category": { "type": "string", "minLength": 2, "maxLength": 60 },
+        "logoUrl": { "type": "string", "maxLength": 65000 },
+        "cardColor": { "type": "string", "minLength": 4, "maxLength": 20, "pattern": "^#[0-9a-fA-F]{3,8}$" },
+        "textColor": { "type": "string", "minLength": 4, "maxLength": 20, "pattern": "^#[0-9a-fA-F]{3,8}$" },
+        "stampColor": { "type": "string", "minLength": 4, "maxLength": 20, "pattern": "^#[0-9a-fA-F]{3,8}$" },
+        "stampIcon": { "type": "string", "enum": ["coffee", "star", "heart", "award", "croissant", "leaf", "sparkles", "ticket"] },
+        "totalStamps": { "type": "number" },
+        "rewardTitle": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "monthlyFee": { "type": "number" },
+        "planStatus": { "type": "string", "enum": ["trial", "paid"] },
+        "trialDays": { "type": "number" },
+        "trialStartsAt": { "type": "string", "format": "date-time" },
+        "trialEndsAt": { "type": "string", "format": "date-time" },
+        "referralBonusStamps": { "type": "number" },
+        "avgTicketCard": { "type": "number" },
+        "avgTicketCasual": { "type": "number" },
+        "isPublished": { "type": "boolean" },
+        "isActive": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "ownerUid", "name", "category", "cardColor", "textColor",
+        "stampColor", "stampIcon", "totalStamps", "rewardTitle",
+        "monthlyFee", "isPublished", "isActive", "createdAt", "updatedAt"
+      ]
+    },
+    "LoyaltyCard": {
+      "title": "LoyaltyCard",
+      "description": "Customer stamp card issued for a specific business.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "businessId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "businessOwnerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "customerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "customerName": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "customerPhone": { "type": "string", "minLength": 6, "maxLength": 32 },
+        "qrToken": { "type": "string", "minLength": 6, "maxLength": 128 },
+        "stampsCount": { "type": "number" },
+        "totalStampsRequired": { "type": "number" },
+        "rewardsRedeemed": { "type": "number" },
+        "referralCode": { "type": "string", "maxLength": 32 },
+        "referredByCardId": { "type": "string", "maxLength": 128 },
+        "referredByCode": { "type": "string", "maxLength": 32 },
+        "lastStampAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "businessId", "businessOwnerUid", "customerUid", "customerName",
+        "customerPhone", "qrToken", "stampsCount", "totalStampsRequired",
+        "rewardsRedeemed", "createdAt", "updatedAt"
+      ]
+    },
+    "StampEvent": {
+      "title": "StampEvent",
+      "description": "Immutable audit log of stamp awards and reward redemptions.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "businessId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "businessOwnerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "cardId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "customerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "customerName": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "type": { "type": "string", "enum": ["stamp", "redeem"] },
+        "source": { "type": "string", "enum": ["visit", "referral", "redeem"] },
+        "visitKey": { "type": "string", "maxLength": 128 },
+        "note": { "type": "string", "maxLength": 200 },
+        "dayOfWeek": { "type": "number" },
+        "hourOfDay": { "type": "number" },
+        "awardedByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "businessId", "businessOwnerUid", "cardId", "customerUid",
+        "customerName", "type", "dayOfWeek", "hourOfDay", "awardedByUid", "createdAt"
+      ]
+    },
+    "RewardCoupon": {
+      "title": "RewardCoupon",
+      "description": "Digital reward redemption coupon issued when card is filled.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "code": { "type": "string", "minLength": 4, "maxLength": 40 },
+        "businessId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "businessOwnerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "cardId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "customerName": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "customerPhone": { "type": "string", "minLength": 6, "maxLength": 32 },
+        "rewardTitle": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "status": { "type": "string", "enum": ["pending", "used"] },
+        "redeemedAt": { "type": "string", "format": "date-time" },
+        "validatedByUid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "code", "businessId", "businessOwnerUid", "cardId", "customerName", "customerPhone", "rewardTitle", "status", "createdAt"]
+    },
+    "ReferralRecord": {
+      "title": "ReferralRecord",
+      "description": "Customer referral attribution link and bonus stamp state.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "businessId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "businessOwnerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "referrerCardId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "referrerName": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "referredCardId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "referredName": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "referralCode": { "type": "string", "minLength": 3, "maxLength": 32 },
+        "referredCreatedAt": { "type": "string", "format": "date-time" },
+        "bonusStampsAwarded": { "type": "number" },
+        "status": { "type": "string", "enum": ["pending", "completed"] },
+        "completedAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "businessId", "businessOwnerUid", "referrerCardId", "referrerName", "referredCardId", "referredName", "referralCode", "referredCreatedAt", "bonusStampsAwarded", "status", "createdAt"]
+    },
+    "CustomerNotification": {
+      "title": "CustomerNotification",
+      "description": "Customer alerts such as 1 stamp away or reward coupon ready.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "businessId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "businessOwnerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "cardId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "customerName": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "title": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "message": { "type": "string", "minLength": 2, "maxLength": 320 },
+        "type": { "type": "string", "enum": ["almost_full", "reward_ready", "referral"] },
+        "isRead": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "businessId", "businessOwnerUid", "cardId", "customerName", "title", "message", "type", "isRead", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/admins/{userId}": {
+      "schema": { "$ref": "#/entities/AdminUser" },
+      "description": "Platform administrators."
+    },
+    "/adminInvites/{emailId}": {
+      "schema": { "$ref": "#/entities/AdminInvite" },
+      "description": "Email grants created by admins to authorize new admin accounts."
+    },
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Public role assignments for users."
+    },
+    "/users/{userId}/private/{docId}": {
+      "schema": { "$ref": "#/entities/UserPrivateInfo" },
+      "description": "Isolated PII contact details for a user."
+    },
+    "/businesses/{businessId}": {
+      "schema": { "$ref": "#/entities/Business" },
+      "description": "Merchant accounts and digital stamp card designs."
+    },
+    "/businesses/{businessId}/cards/{cardId}": {
+      "schema": { "$ref": "#/entities/LoyaltyCard" },
+      "description": "Customer stamp cards registered at a business."
+    },
+    "/businesses/{businessId}/stamps/{stampId}": {
+      "schema": { "$ref": "#/entities/StampEvent" },
+      "description": "Stamp award and reward redemption history for a business."
+    },
+    "/businesses/{businessId}/coupons/{couponId}": {
+      "schema": { "$ref": "#/entities/RewardCoupon" },
+      "description": "Digital reward coupons with pending/used state."
+    },
+    "/businesses/{businessId}/referrals/{referralId}": {
+      "schema": { "$ref": "#/entities/ReferralRecord" },
+      "description": "Referral attribution records."
+    },
+    "/businesses/{businessId}/notifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/CustomerNotification" },
+      "description": "Automatic customer notifications."
+    }
+  }
+}

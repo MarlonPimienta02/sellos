@@ -1,0 +1,107 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@layer base {
+  :root {
+    --radius: 0.75rem;
+    --radius-md: calc(var(--radius) * 0.8);
+
+    --background: #0c0e12;
+    --foreground: #f5f5f5;
+    --card: #11141a;
+    --card-foreground: #f5f5f5;
+    --popover: #13161d;
+    --popover-foreground: #f5f5f5;
+    --primary: #10b981;
+    --primary-foreground: #ffffff;
+    --secondary: #171b22;
+    --secondary-foreground: #f5f5f5;
+    --muted: #14171e;
+    --muted-foreground: #9ca3af;
+    --accent: #6366f1;
+    --accent-foreground: #ffffff;
+    --destructive: #e11d48;
+    --destructive-foreground: #ffffff;
+    --border: rgba(38, 38, 42, 0.9);
+    --input: rgba(63, 63, 70, 0.7);
+    --ring: #10b981;
+  }
+
+  body {
+    font-family: 'Inter Tight', system-ui, -apple-system, sans-serif;
+    background-color: #0c0e12;
+    color: #f5f5f5;
+    letter-spacing: 0.005em;
+  }
+
+  h1,
+  h2,
+  h3,
+  h4,
+  .font-display {
+    font-family: 'Inter Tight', system-ui, -apple-system, sans-serif;
+  }
+
+  .font-mono-tabular {
+    font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Subtle Obsidian Operations atmospheric lighting */
+.glass-iris-glow {
+  background:
+    radial-gradient(50% 34% at 50% -6%, rgba(16, 185, 129, 0.1) 0%, rgba(16, 185, 129, 0.02) 55%, transparent 100%),
+    radial-gradient(36% 26% at 82% 2%, rgba(99, 102, 241, 0.08) 0%, transparent 72%);
+}
+
+/* Orb radial blend mask so black edge melts seamlessly into #0c0e12 */
+.glass-iris-orb-mask {
+  -webkit-mask-image: radial-gradient(circle at center, #000 58%, transparent 74%);
+  mask-image: radial-gradient(circle at center, #000 58%, transparent 74%);
+}
+
+@keyframes iris-breathe {
+  0%,
+  100% {
+    transform: scale(1) rotate(0deg);
+    filter: brightness(1);
+  }
+  50% {
+    transform: scale(1.03) rotate(8deg);
+    filter: brightness(1.1);
+  }
+}
+
+.glass-iris-orb-live {
+  animation: iris-breathe 9s ease-in-out infinite;
+}
+
+/* Emerald & Slate gradient hairline border */
+.iris-hairline-shell {
+  position: relative;
+  background: linear-gradient(135deg, rgba(16, 185, 129, 0.48), rgba(99, 102, 241, 0.32), rgba(38, 38, 42, 0.85));
+  padding: 1px;
+}
+
+.iris-hairline-inner {
+  background-color: #11141a;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .glass-iris-orb-live {
+    animation: none !important;
+  }
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

@@ -1,0 +1,603 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net: deny everything by default
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // Global Hardened Primitives
+    // -------------------------------------------------------------------------
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidEmailId(id) {
+      return id is string && id.size() >= 3 && id.size() <= 200 && id.matches('^[a-z0-9._%+\\-]+@[a-z0-9.\\-]+\\.[a-z]{2,}$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isAdmin() {
+      return isVerifiedUser() && (
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
+        (
+          'email' in request.auth.token &&
+          request.auth.token.email is string &&
+          (
+            request.auth.token.email.lower() == 'marlonpimienta8a@gmail.com' ||
+            exists(/databases/$(database)/documents/adminInvites/$(request.auth.token.email.lower()))
+          )
+        )
+      );
+    }
+
+    function isBusinessOwner(businessId) {
+      return isSignedIn() &&
+        exists(/databases/$(database)/documents/businesses/$(businessId)) &&
+        get(/databases/$(database)/documents/businesses/$(businessId)).data.ownerUid == request.auth.uid;
+    }
+
+    // -------------------------------------------------------------------------
+    // Validation Blueprints
+    // -------------------------------------------------------------------------
+    function isValidAdminUser(data) {
+      return data.keys().hasAll(['uid', 'email', 'createdAt']) &&
+        data.keys().hasOnly(['uid', 'email', 'createdAt']) &&
+        isValidId(data.uid) &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 200 &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidAdminInvite(data) {
+      return data.keys().hasAll(['email', 'addedByUid', 'createdAt']) &&
+        data.keys().hasOnly(['email', 'addedByUid', 'createdAt']) &&
+        isValidEmailId(data.email) &&
+        isValidId(data.addedByUid) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidUserProfile(data) {
+      return data.keys().hasAll(['uid', 'displayName', 'role', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'displayName', 'role', 'businessId', 'createdAt', 'updatedAt']) &&
+        isValidId(data.uid) &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120 &&
+        data.role in ['admin', 'negocio'] &&
+        (!('businessId' in data) || (data.businessId is string && data.businessId.size() <= 128)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidUserPrivateInfo(data) {
+      return data.keys().hasAll(['uid', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'email', 'phone', 'updatedAt']) &&
+        isValidId(data.uid) &&
+        (!('email' in data) || (data.email is string && data.email.size() <= 200)) &&
+        (!('phone' in data) || (data.phone is string && data.phone.size() <= 32)) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidBusiness(data) {
+      return data.keys().hasAll([
+          'id', 'ownerUid', 'name', 'category', 'cardColor', 'textColor',
+          'stampColor', 'stampIcon', 'totalStamps', 'rewardTitle',
+          'monthlyFee', 'planStatus', 'trialDays', 'isPublished', 'isActive', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'ownerUid', 'name', 'category', 'logoUrl', 'cardColor', 'textColor',
+          'stampColor', 'stampIcon', 'totalStamps', 'rewardTitle',
+          'monthlyFee', 'planStatus', 'trialDays', 'trialStartsAt', 'trialEndsAt',
+          'referralBonusStamps', 'avgTicketCard', 'avgTicketCasual',
+          'isPublished', 'isActive', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        isValidId(data.ownerUid) &&
+        data.name is string && data.name.size() >= 2 && data.name.size() <= 100 &&
+        data.category is string && data.category.size() >= 2 && data.category.size() <= 60 &&
+        (!('logoUrl' in data) || (data.logoUrl is string && data.logoUrl.size() <= 65000)) &&
+        data.cardColor is string && data.cardColor.size() >= 4 && data.cardColor.size() <= 20 &&
+        data.textColor is string && data.textColor.size() >= 4 && data.textColor.size() <= 20 &&
+        data.stampColor is string && data.stampColor.size() >= 4 && data.stampColor.size() <= 20 &&
+        data.stampIcon in ['coffee', 'star', 'heart', 'award', 'croissant', 'leaf', 'sparkles', 'ticket'] &&
+        data.totalStamps is number && data.totalStamps >= 3 && data.totalStamps <= 20 &&
+        data.rewardTitle is string && data.rewardTitle.size() >= 2 && data.rewardTitle.size() <= 120 &&
+        data.monthlyFee is number && data.monthlyFee >= 0 && data.monthlyFee <= 100000000 &&
+        data.planStatus in ['trial', 'paid'] &&
+        data.trialDays is number && data.trialDays >= 0 && data.trialDays <= 365 &&
+        (!('trialStartsAt' in data) || data.trialStartsAt is timestamp) &&
+        (!('trialEndsAt' in data) || data.trialEndsAt is timestamp) &&
+        (!('referralBonusStamps' in data) || (data.referralBonusStamps is number && data.referralBonusStamps >= 0 && data.referralBonusStamps <= 5)) &&
+        (!('avgTicketCard' in data) || (data.avgTicketCard is number && data.avgTicketCard >= 0 && data.avgTicketCard <= 100000000)) &&
+        (!('avgTicketCasual' in data) || (data.avgTicketCasual is number && data.avgTicketCasual >= 0 && data.avgTicketCasual <= 100000000)) &&
+        data.isPublished is bool &&
+        data.isActive is bool &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidLoyaltyCard(data) {
+      return data.keys().hasAll([
+          'id', 'businessId', 'businessOwnerUid', 'customerUid', 'customerName',
+          'customerPhone', 'qrToken', 'stampsCount', 'totalStampsRequired',
+          'rewardsRedeemed', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'businessId', 'businessOwnerUid', 'customerUid', 'customerName',
+          'customerPhone', 'qrToken', 'stampsCount', 'totalStampsRequired',
+          'rewardsRedeemed', 'referralCode', 'referredByCardId', 'referredByCode',
+          'lastStampAt', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        isValidId(data.businessId) &&
+        isValidId(data.businessOwnerUid) &&
+        isValidId(data.customerUid) &&
+        data.customerName is string && data.customerName.size() >= 2 && data.customerName.size() <= 100 &&
+        data.customerPhone is string && data.customerPhone.size() >= 6 && data.customerPhone.size() <= 32 &&
+        data.qrToken is string && data.qrToken.size() >= 6 && data.qrToken.size() <= 128 &&
+        data.stampsCount is number && data.stampsCount >= 0 && data.stampsCount <= 100 &&
+        data.totalStampsRequired is number && data.totalStampsRequired >= 3 && data.totalStampsRequired <= 20 &&
+        data.rewardsRedeemed is number && data.rewardsRedeemed >= 0 && data.rewardsRedeemed <= 10000 &&
+        (!('referralCode' in data) || (data.referralCode is string && data.referralCode.size() <= 32)) &&
+        (!('referredByCardId' in data) || (data.referredByCardId is string && data.referredByCardId.size() <= 128)) &&
+        (!('referredByCode' in data) || (data.referredByCode is string && data.referredByCode.size() <= 32)) &&
+        (!('lastStampAt' in data) || data.lastStampAt is timestamp) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidStampEvent(data) {
+      return data.keys().hasAll([
+          'id', 'businessId', 'businessOwnerUid', 'cardId', 'customerUid',
+          'customerName', 'type', 'dayOfWeek', 'hourOfDay', 'awardedByUid', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'businessId', 'businessOwnerUid', 'cardId', 'customerUid',
+          'customerName', 'type', 'source', 'visitKey', 'note',
+          'dayOfWeek', 'hourOfDay', 'awardedByUid', 'createdAt'
+        ]) &&
+        isValidId(data.id) &&
+        isValidId(data.businessId) &&
+        isValidId(data.businessOwnerUid) &&
+        isValidId(data.cardId) &&
+        isValidId(data.customerUid) &&
+        data.customerName is string && data.customerName.size() >= 2 && data.customerName.size() <= 100 &&
+        data.type in ['stamp', 'redeem'] &&
+        (!('source' in data) || data.source in ['visit', 'referral', 'redeem']) &&
+        (!('visitKey' in data) || (data.visitKey is string && data.visitKey.size() <= 128)) &&
+        (!('note' in data) || (data.note is string && data.note.size() <= 200)) &&
+        data.dayOfWeek is number && data.dayOfWeek >= 0 && data.dayOfWeek <= 6 &&
+        data.hourOfDay is number && data.hourOfDay >= 0 && data.hourOfDay <= 23 &&
+        isValidId(data.awardedByUid) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidRewardCoupon(data) {
+      return data.keys().hasAll([
+          'id', 'code', 'businessId', 'businessOwnerUid', 'cardId',
+          'customerName', 'customerPhone', 'rewardTitle', 'status', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'code', 'businessId', 'businessOwnerUid', 'cardId',
+          'customerName', 'customerPhone', 'rewardTitle', 'status', 'redeemedAt', 'validatedByUid', 'createdAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.code is string && data.code.size() >= 4 && data.code.size() <= 40 &&
+        isValidId(data.businessId) &&
+        isValidId(data.businessOwnerUid) &&
+        isValidId(data.cardId) &&
+        data.customerName is string && data.customerName.size() >= 2 && data.customerName.size() <= 100 &&
+        data.customerPhone is string && data.customerPhone.size() >= 6 && data.customerPhone.size() <= 32 &&
+        data.rewardTitle is string && data.rewardTitle.size() >= 2 && data.rewardTitle.size() <= 120 &&
+        data.status in ['pending', 'used'] &&
+        (!('redeemedAt' in data) || data.redeemedAt is timestamp) &&
+        (!('validatedByUid' in data) || (data.validatedByUid is string && data.validatedByUid.size() <= 128)) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidReferralRecord(data) {
+      return data.keys().hasAll([
+          'id', 'businessId', 'businessOwnerUid', 'referrerCardId', 'referrerName',
+          'referredCardId', 'referredName', 'referralCode', 'referredCreatedAt',
+          'bonusStampsAwarded', 'status', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'businessId', 'businessOwnerUid', 'referrerCardId', 'referrerName',
+          'referredCardId', 'referredName', 'referralCode', 'referredCreatedAt',
+          'bonusStampsAwarded', 'status', 'completedAt', 'createdAt'
+        ]) &&
+        isValidId(data.id) &&
+        isValidId(data.businessId) &&
+        isValidId(data.businessOwnerUid) &&
+        isValidId(data.referrerCardId) &&
+        data.referrerName is string && data.referrerName.size() >= 2 && data.referrerName.size() <= 100 &&
+        isValidId(data.referredCardId) &&
+        data.referredName is string && data.referredName.size() >= 2 && data.referredName.size() <= 100 &&
+        data.referrerCardId != data.referredCardId &&
+        data.referralCode is string && data.referralCode.size() >= 3 && data.referralCode.size() <= 32 &&
+        data.referredCreatedAt is timestamp &&
+        data.bonusStampsAwarded is number && data.bonusStampsAwarded >= 0 && data.bonusStampsAwarded <= 10 &&
+        data.status in ['pending', 'completed'] &&
+        (!('completedAt' in data) || data.completedAt is timestamp) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidCustomerNotification(data) {
+      return data.keys().hasAll([
+          'id', 'businessId', 'businessOwnerUid', 'cardId', 'customerName',
+          'title', 'message', 'type', 'isRead', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'businessId', 'businessOwnerUid', 'cardId', 'customerName',
+          'title', 'message', 'type', 'isRead', 'createdAt'
+        ]) &&
+        isValidId(data.id) &&
+        isValidId(data.businessId) &&
+        isValidId(data.businessOwnerUid) &&
+        isValidId(data.cardId) &&
+        data.customerName is string && data.customerName.size() >= 2 && data.customerName.size() <= 100 &&
+        data.title is string && data.title.size() >= 2 && data.title.size() <= 120 &&
+        data.message is string && data.message.size() >= 2 && data.message.size() <= 320 &&
+        data.type in ['almost_full', 'reward_ready', 'referral'] &&
+        data.isRead is bool &&
+        data.createdAt is timestamp;
+    }
+
+    // -------------------------------------------------------------------------
+    // Admins Collection
+    // -------------------------------------------------------------------------
+    match /admins/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isValidId(userId) &&
+        isAdmin() &&
+        isValidAdminUser(incoming()) &&
+        incoming().uid == userId &&
+        incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isValidId(userId) && isAdmin();
+    }
+
+    // -------------------------------------------------------------------------
+    // Admin Invites Collection
+    // -------------------------------------------------------------------------
+    match /adminInvites/{emailId} {
+      allow get: if isValidEmailId(emailId) && (
+        isAdmin() ||
+        (isVerifiedUser() && 'email' in request.auth.token && request.auth.token.email is string && request.auth.token.email.lower() == emailId)
+      );
+      allow list: if isAdmin();
+      allow create: if isValidEmailId(emailId) &&
+        isAdmin() &&
+        isValidAdminInvite(incoming()) &&
+        incoming().email == emailId &&
+        incoming().addedByUid == request.auth.uid &&
+        incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isValidEmailId(emailId) && isAdmin();
+    }
+
+    // -------------------------------------------------------------------------
+    // Users & Private PII Split Collections
+    // -------------------------------------------------------------------------
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+
+      allow create: if isValidId(userId) &&
+        isSignedIn() &&
+        isValidUserProfile(incoming()) &&
+        incoming().uid == userId &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (isOwner(userId) && incoming().role == 'negocio')
+        );
+
+      allow update: if isValidId(userId) &&
+        isSignedIn() &&
+        isValidUserProfile(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (
+            isOwner(userId) &&
+            incoming().role == 'negocio' &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'role', 'businessId', 'updatedAt'])
+          )
+        );
+
+      allow delete: if isValidId(userId) && isAdmin();
+
+      match /private/{docId} {
+        allow get: if isValidId(userId) && isValidId(docId) && (isOwner(userId) || isAdmin());
+        allow list: if isAdmin();
+
+        allow create: if isValidId(userId) && isValidId(docId) &&
+          isSignedIn() &&
+          (isOwner(userId) || isAdmin()) &&
+          isValidUserPrivateInfo(incoming()) &&
+          incoming().uid == userId &&
+          incoming().updatedAt == request.time;
+
+        allow update: if isValidId(userId) && isValidId(docId) &&
+          isSignedIn() &&
+          (isOwner(userId) || isAdmin()) &&
+          isValidUserPrivateInfo(incoming()) &&
+          incoming().uid == existing().uid &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['email', 'phone', 'updatedAt']);
+
+        allow delete: if isValidId(userId) && isValidId(docId) && (isOwner(userId) || isAdmin());
+      }
+    }
+
+    // -------------------------------------------------------------------------
+    // Businesses Collection
+    // -------------------------------------------------------------------------
+    match /businesses/{businessId} {
+      allow get: if isValidId(businessId) && (
+        (existing().isPublished == true && existing().isActive == true) ||
+        isAdmin() ||
+        (isSignedIn() && existing().ownerUid == request.auth.uid)
+      );
+
+      allow list: if (existing().isPublished == true && existing().isActive == true) ||
+        (isSignedIn() && existing().ownerUid == request.auth.uid) ||
+        isAdmin();
+
+      allow create: if isValidId(businessId) &&
+        isSignedIn() &&
+        isValidBusiness(incoming()) &&
+        incoming().id == businessId &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (
+            incoming().ownerUid == request.auth.uid &&
+            incoming().isActive == true &&
+            incoming().planStatus == 'trial' &&
+            incoming().trialDays == 7
+          )
+        );
+
+      allow update: if isValidId(businessId) &&
+        isSignedIn() &&
+        isValidBusiness(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().ownerUid == existing().ownerUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (
+            existing().ownerUid == request.auth.uid &&
+            existing().isActive == true &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'name', 'category', 'logoUrl', 'cardColor', 'textColor',
+              'stampColor', 'stampIcon', 'totalStamps', 'rewardTitle',
+              'referralBonusStamps', 'avgTicketCard', 'avgTicketCasual',
+              'isPublished', 'updatedAt'
+            ])
+          )
+        );
+
+      allow delete: if isValidId(businessId) && isAdmin();
+
+      // -----------------------------------------------------------------------
+      // Loyalty Cards Subcollection
+      // -----------------------------------------------------------------------
+      match /cards/{cardId} {
+        allow get: if isValidId(businessId) && isValidId(cardId) && (
+          isAdmin() ||
+          (isSignedIn() && (
+            existing().customerUid == request.auth.uid ||
+            existing().businessOwnerUid == request.auth.uid ||
+            isBusinessOwner(businessId)
+          ))
+        );
+
+        allow list: if (
+          isSignedIn() && (
+            existing().customerUid == request.auth.uid ||
+            existing().businessOwnerUid == request.auth.uid
+          )
+        ) || isAdmin();
+
+        allow create: if isValidId(businessId) && isValidId(cardId) &&
+          isSignedIn() &&
+          isValidLoyaltyCard(incoming()) &&
+          incoming().id == cardId &&
+          incoming().businessId == businessId &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          exists(/databases/$(database)/documents/businesses/$(businessId)) &&
+          get(/databases/$(database)/documents/businesses/$(businessId)).data.isActive == true &&
+          incoming().businessOwnerUid == get(/databases/$(database)/documents/businesses/$(businessId)).data.ownerUid &&
+          (
+            isAdmin() ||
+            isBusinessOwner(businessId)
+          );
+
+        allow update: if isValidId(businessId) && isValidId(cardId) &&
+          isSignedIn() &&
+          isValidLoyaltyCard(incoming()) &&
+          incoming().id == existing().id &&
+          incoming().businessId == existing().businessId &&
+          incoming().businessOwnerUid == existing().businessOwnerUid &&
+          incoming().customerUid == existing().customerUid &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          (
+            isAdmin() ||
+            (
+              isBusinessOwner(businessId) &&
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'stampsCount', 'rewardsRedeemed', 'lastStampAt', 'totalStampsRequired',
+                'referralCode', 'referredByCardId', 'referredByCode', 'updatedAt'
+              ])
+            )
+          );
+
+        allow delete: if isValidId(businessId) && isValidId(cardId) && isAdmin();
+      }
+
+      // -----------------------------------------------------------------------
+      // Stamp Events Subcollection
+      // -----------------------------------------------------------------------
+      match /stamps/{stampId} {
+        allow get: if isValidId(businessId) && isValidId(stampId) && (
+          isAdmin() ||
+          (isSignedIn() && (
+            existing().customerUid == request.auth.uid ||
+            existing().businessOwnerUid == request.auth.uid ||
+            isBusinessOwner(businessId)
+          ))
+        );
+
+        allow list: if (
+          isSignedIn() && (
+            existing().customerUid == request.auth.uid ||
+            existing().businessOwnerUid == request.auth.uid
+          )
+        ) || isAdmin();
+
+        allow create: if isValidId(businessId) && isValidId(stampId) &&
+          isSignedIn() &&
+          isValidStampEvent(incoming()) &&
+          incoming().id == stampId &&
+          incoming().businessId == businessId &&
+          incoming().awardedByUid == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          exists(/databases/$(database)/documents/businesses/$(businessId)) &&
+          incoming().businessOwnerUid == get(/databases/$(database)/documents/businesses/$(businessId)).data.ownerUid &&
+          (
+            isAdmin() ||
+            isBusinessOwner(businessId)
+          );
+
+        allow update: if false;
+        allow delete: if isValidId(businessId) && isValidId(stampId) && isAdmin();
+      }
+
+      // -----------------------------------------------------------------------
+      // Digital Reward Coupons Subcollection
+      // -----------------------------------------------------------------------
+      match /coupons/{couponId} {
+        allow get: if isValidId(businessId) && isValidId(couponId) && (
+          isAdmin() ||
+          (isSignedIn() && (existing().businessOwnerUid == request.auth.uid || isBusinessOwner(businessId)))
+        );
+
+        allow list: if (
+          isSignedIn() && existing().businessOwnerUid == request.auth.uid
+        ) || isAdmin();
+
+        allow create: if isValidId(businessId) && isValidId(couponId) &&
+          isSignedIn() &&
+          isValidRewardCoupon(incoming()) &&
+          incoming().id == couponId &&
+          incoming().businessId == businessId &&
+          incoming().createdAt == request.time &&
+          (isAdmin() || isBusinessOwner(businessId));
+
+        allow update: if isValidId(businessId) && isValidId(couponId) &&
+          isSignedIn() &&
+          isValidRewardCoupon(incoming()) &&
+          incoming().id == existing().id &&
+          incoming().businessId == existing().businessId &&
+          incoming().createdAt == existing().createdAt &&
+          (isAdmin() || isBusinessOwner(businessId)) &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'redeemedAt', 'validatedByUid']);
+
+        allow delete: if isValidId(businessId) && isValidId(couponId) && isAdmin();
+      }
+
+      // -----------------------------------------------------------------------
+      // Referrals Subcollection
+      // -----------------------------------------------------------------------
+      match /referrals/{referralId} {
+        allow get: if isValidId(businessId) && isValidId(referralId) && (
+          isAdmin() ||
+          (isSignedIn() && (existing().businessOwnerUid == request.auth.uid || isBusinessOwner(businessId)))
+        );
+
+        allow list: if (
+          isSignedIn() && existing().businessOwnerUid == request.auth.uid
+        ) || isAdmin();
+
+        allow create: if isValidId(businessId) && isValidId(referralId) &&
+          isSignedIn() &&
+          isValidReferralRecord(incoming()) &&
+          incoming().id == referralId &&
+          incoming().businessId == businessId &&
+          incoming().createdAt == request.time &&
+          (isAdmin() || isBusinessOwner(businessId));
+
+        allow update: if isValidId(businessId) && isValidId(referralId) &&
+          isSignedIn() &&
+          isValidReferralRecord(incoming()) &&
+          incoming().id == existing().id &&
+          incoming().businessId == existing().businessId &&
+          incoming().createdAt == existing().createdAt &&
+          (isAdmin() || isBusinessOwner(businessId)) &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'bonusStampsAwarded', 'completedAt']);
+
+        allow delete: if isValidId(businessId) && isValidId(referralId) && isAdmin();
+      }
+
+      // -----------------------------------------------------------------------
+      // Notifications Subcollection
+      // -----------------------------------------------------------------------
+      match /notifications/{notificationId} {
+        allow get, list: if isValidId(businessId) && (
+          isAdmin() ||
+          (isSignedIn() && existing().businessOwnerUid == request.auth.uid)
+        );
+
+        allow create: if isValidId(businessId) && isValidId(notificationId) &&
+          isSignedIn() &&
+          isValidCustomerNotification(incoming()) &&
+          incoming().id == notificationId &&
+          incoming().businessId == businessId &&
+          incoming().createdAt == request.time &&
+          (isAdmin() || isBusinessOwner(businessId));
+
+        allow update: if isValidId(businessId) && isValidId(notificationId) &&
+          isSignedIn() &&
+          isValidCustomerNotification(incoming()) &&
+          incoming().id == existing().id &&
+          incoming().businessId == existing().businessId &&
+          incoming().createdAt == existing().createdAt &&
+          (isAdmin() || isBusinessOwner(businessId)) &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['isRead']);
+
+        allow delete: if isValidId(businessId) && isValidId(notificationId) && isAdmin();
+      }
+    }
+  }
+}

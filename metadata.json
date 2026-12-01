@@ -1,0 +1,6 @@
+{
+  "name": "SelloClub",
+  "description": "Plataforma PWA multi-rol para gestión y fidelización con tarjetas de sellos digitales.",
+  "requestFramePermissions": ["camera"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
