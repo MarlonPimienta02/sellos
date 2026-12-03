@@ -1,0 +1,374 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SelloClub — Tarjetas de Sellos Digitales para Negocios</title>
+  <meta name="description" content="Crea y gestiona tarjetas de fidelidad digitales con sellos QR para tu negocio. Sencillo, moderno y sin hardware." />
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.5/gsap.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.5/ScrollTrigger.min.js"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      --accent: #10b981;
+      --accent-hover: #059669;
+      --bg: #030708;
+      --surface: #071010;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+    }
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      font-family: 'Inter', system-ui, -apple-system, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      overflow-x: hidden;
+    }
+    .reveal { opacity: 0; y: 30px; }
+    .reveal.active { opacity: 1; y: 0; transition: opacity 0.8s ease, transform 0.8s ease; }
+    .reveal-stagger { opacity: 0; y: 20px; }
+    .btn-glass {
+      background: rgba(255,255,255,0.05);
+      backdrop-filter: blur(12px);
+      border: 1px solid rgba(255,255,255,0.1);
+      transition: all 0.3s ease;
+    }
+    .btn-glass:hover {
+      background: rgba(255,255,255,0.1);
+      border-color: rgba(255,255,255,0.2);
+      transform: translateY(-2px);
+    }
+    .card-glass {
+      background: var(--surface);
+      border: 1px solid rgba(255,255,255,0.06);
+      backdrop-filter: blur(16px);
+      transition: all 0.4s ease;
+    }
+    .card-glass:hover {
+      border-color: rgba(16,185,129,0.4);
+      transform: translateY(-4px);
+      box-shadow: 0 20px 40px -10px rgba(16,185,129,0.15);
+    }
+    .gradient-text {
+      background: linear-gradient(135deg, #fff 0%, #10b981 100%);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+    }
+    .blob {
+      position: absolute;
+      filter: blur(80px);
+      opacity: 0.4;
+      z-index: -1;
+      animation: blobMove 10s ease-in-out infinite;
+    }
+    @keyframes blobMove {
+      0%, 100% { transform: translate(0, 0) scale(1); }
+      33% { transform: translate(30px, -50px) scale(1.1); }
+      66% { transform: translate(-20px, 20px) scale(0.9); }
+    }
+    .no-scrollbar::-webkit-scrollbar { display: none; }
+    .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+  </style>
+</head>
+<body class="antialiased selection:bg-emerald-500 selection:text-white">
+
+  <!-- Decorative blobs -->
+  <div class="blob w-96 h-96 bg-emerald-500/20 rounded-full top-[-10%] left-[-10%]"></div>
+  <div class="blob w-80 h-80 bg-blue-600/20 rounded-full bottom-[-5%] right-[-10%] animation-delay-2000"></div>
+  <div class="blob w-64 h-64 bg-purple-600/20 rounded-full top-[40%] right-[-5%] animation-delay-4000"></div>
+
+  <!-- Navbar -->
+  <nav class="fixed w-full z-50 top-0 start-0 border-b border-white/5 bg-black/40 backdrop-blur-md">
+    <div class="max-w-7xl mx-auto px-6 h-16 flex items-center justify-between">
+      <div class="flex items-center gap-2 cursor-pointer" onclick="window.scrollTo(0,0)">
+        <div class="w-8 h-8 bg-emerald-500 rounded-lg flex items-center justify-center shadow-lg shadow-emerald-500/30">
+          <svg class="w-5 h-5 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"></path></svg>
+        </div>
+        <span class="font-bold text-xl tracking-tight">Sello<span class="text-emerald-400">Club</span></span>
+      </div>
+      <div class="hidden md:flex items-center gap-8 text-sm font-medium text-muted">
+        <a href="#como-funciona" class="hover:text-emerald-400 transition-colors">Cómo funciona</a>
+        <a href="#features" class="hover:text-emerald-400 transition-colors">Features</a>
+        <a href="#precios" class="hover:text-emerald-400 transition-colors">Precios</a>
+      </div>
+      <a href="https://github.com/MarlonPimienta02/sellos" target="_blank" rel="noopener noreferrer" class="hidden md:block btn-glass px-5 py-2 rounded-full text-sm font-semibold text-white hover:text-emerald-300">Código abierto</a>
+      <button class="md:hidden text-muted">☰</button>
+    </div>
+  </nav>
+
+  <!-- Hero -->
+  <section class="relative pt-32 pb-20 lg:pt-48 lg:pb-32 px-6">
+    <div class="max-w-5xl mx-auto text-center reveal">
+      <span class="inline-block px-3 py-1 mb-6 rounded-full bg-emerald-500/10 border border-emerald-500/20 text-xs font-semibold tracking-wider text-emerald-400 uppercase reveal-stagger">
+        Lanzamiento 🚀
+      </span>
+      <h1 class="text-5xl lg:text-7xl font-bold leading-tight mb-6 reveal-stagger">
+        Tarjetas de <br><span class="gradient-text">sellos digitales</span><br>para tu negocio
+      </h1>
+      <p class="text-lg lg:text-xl text-muted max-w-2xl mx-auto mb-10 leading-relaxed reveal-stagger">
+        Crea tarjetas de fidelidad con sellos QR, gestiona clientes y recompra sin hardware costoso. Sencillo, moderno y listo para usar en minutos.
+      </p>
+      <div class="flex flex-col sm:flex-row gap-4 justify-center reveal-stagger">
+        <a href="#precios" class="px-8 py-4 bg-emerald-500 hover:bg-emerald-400 text-white font-semibold rounded-full transition-all shadow-lg shadow-emerald-500/25 active:scale-95">
+          Empezar gratis
+        </a>
+        <a href="#como-funciona" class="btn-glass px-8 py-4 text-white font-semibold rounded-full transition-all active:scale-95">
+          Ver demo
+        </a>
+      </div>
+    </div>
+
+    <!-- Hero mockup / visual -->
+    <div class="mt-16 relative reveal-stagger" style="animation-delay: 0.4s;">
+      <div class="relative inline-block">
+        <div class="absolute -inset-1 bg-gradient-to-r from-emerald-500 to-blue-600 rounded-2xl blur opacity-20"></div>
+        <div class="relative card-glass p-1 rounded-2xl max-w-md mx-auto border border-white/10">
+          <div class="bg-black/30 rounded-xl p-6 mb-4 border border-white/5">
+            <div class="flex items-center gap-3 mb-2">
+              <div class="w-3 h-3 bg-red-500 rounded-full"></div>
+              <div class="w-3 h-3 bg-yellow-500 rounded-full"></div>
+              <div class="w-3 h-3 bg-green-500 rounded-full"></div>
+            </div>
+            <div class="grid grid-cols-4 gap-1">
+              <div class="h-8 bg-white/5 rounded"></div><div class="h-8 bg-white/5 rounded"></div><div class="h-8 bg-white/5 rounded"></div><div class="h-8 bg-white/5 rounded"></div>
+              <div class="h-8 bg-white/5 rounded"></div><div class="h-8 bg-white/5 rounded"></div><div class="h-8 bg-white/5 rounded"></div><div class="h-8 bg-white/5 rounded"></div>
+              <div class="h-8 bg-white/5 rounded"></div><div class="h-8 bg-white/5 rounded"></div><div class="h-8 bg-white/5 rounded"></div><div class="h-8 bg-white/5 rounded"></div>
+            </div>
+          </div>
+          <div class="flex justify-between items-end">
+            <div>
+              <h3 class="font-semibold">Café Bruma</h3>
+              <p class="text-xs text-muted">12/15 sellos completados</p>
+            </div>
+            <div class="w-12 h-12 bg-emerald-500 rounded-lg flex items-center justify-center text-white font-bold text-xs shadow-lg shadow-emerald-500/40">
+              QR
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Cómo funciona -->
+  <section id="como-funciona" class="py-24 px-6 reveal">
+    <div class="max-w-7xl mx-auto">
+      <div class="text-center mb-16 reveal-stagger">
+        <h2 class="text-3xl lg:text-4xl font-bold mb-4">Cómo funciona en 3 pasos</h2>
+        <p class="text-muted max-w-xl mx-auto">Crea tu negocio, diseña tu tarjeta y empieza a vender sellos hoy mismo.</p>
+      </div>
+
+      <div class="grid md:grid-cols-3 gap-8 reveal-stagger">
+        <div class="card-glass p-8 rounded-2xl text-center step-item">
+          <div class="w-14 h-14 bg-emerald-500/10 rounded-full flex items-center justify-center mx-auto mb-6 text-emerald-400 font-bold text-xl">01</div>
+          <h3 class="text-xl font-bold mb-3">Registra tu negocio</h3>
+          <p class="text-muted text-sm leading-relaxed">Crea tu perfil, añade tu logo y configura cuántos sellos necesitan para obtener la recompensa.</p>
+        </div>
+        <div class="card-glass p-8 rounded-2xl text-center step-item">
+          <div class="w-14 h-14 bg-blue-600/10 rounded-full flex items-center justify-center mx-auto mb-6 text-blue-400 font-bold text-xl">02</div>
+          <h3 class="text-xl font-bold mb-3">Genera tu QR</h3>
+          <p class="text-muted text-sm leading-relaxed">Obtén un código QR único para tu tarjeta. Imprícelo o muéstralo en pantalla.</p>
+        </div>
+        <div class="card-glass p-8 rounded-2xl text-center step-item">
+          <div class="w-14 h-14 bg-purple-600/10 rounded-full flex items-center justify-center mx-auto mb-6 text-purple-400 font-bold text-xl">03</div>
+          <h3 class="text-xl font-bold mb-3">Vende y fideliza</h3>
+          <p class="text-muted text-sm leading-relaxed">Tus clientes escanean, acumulan sellos y canjean su recompensa. Tú gestionas todo desde el panel.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Features -->
+  <section id="features" class="py-24 px-6 bg-white/5 reveal">
+    <div class="max-w-7xl mx-auto">
+      <div class="text-center mb-16 reveal-stagger">
+        <h2 class="text-3xl lg:text-4xl font-bold mb-4">Todo lo que necesitas</h2>
+        <p class="text-muted max-w-xl mx-auto">Funcionalidades pensadas para comercios locales y emprendedores.</p>
+      </div>
+
+      <div class="grid md:grid-cols-3 gap-6 reveal-stagger">
+        <div class="card-glass p-6 rounded-xl">
+          <div class="w-12 h-12 bg-emerald-500/20 rounded-lg flex items-center justify-center mb-5 text-emerald-400">
+            <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg>
+          </div>
+          <h4 class="font-bold mb-2">Sellos QR</h4>
+          <p class="text-xs text-muted leading-relaxed">Cada cliente acumula sellos escaneando tu código QR. Sin tarjetas físicas que perder.</p>
+        </div>
+        <div class="card-glass p-6 rounded-xl">
+          <div class="w-12 h-12 bg-blue-600/20 rounded-lg flex items-center justify-center mb-5 text-blue-400">
+            <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 10V3L4 14h7v7l9-11h-7z"></path></svg>
+          </div>
+          <h4 class="font-bold mb-2">Panel de negocios</h4>
+          <p class="text-xs text-muted leading-relaxed">Gestiona múltiples negocios desde una sola vista. Métricas, clientes y sellos en tiempo real.</p>
+        </div>
+        <div class="card-glass p-6 rounded-xl">
+          <div class="w-12 h-12 bg-purple-600/20 rounded-lg flex items-center justify-center mb-5 text-purple-400">
+            <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 6V4m0 2a2 2 0 100 4m0-4a2 2 0 110 4m-6 8a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4m6 6v10m6-2a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4"></path></svg>
+          </div>
+          <h4 class="font-bold mb-2">Recompensas</h4>
+          <p class="text-xs text-muted leading-relaxed">Define cuántos sellos se necesitan y qué premio obtienen tus clientes más leales.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Precios -->
+  <section id="precios" class="py-24 px-6 reveal">
+    <div class="max-w-5xl mx-auto">
+      <div class="text-center mb-16 reveal-stagger">
+        <h2 class="text-3xl lg:text-4xl font-bold mb-4">Precios simples</h2>
+        <p class="text-muted max-w-xl mx-auto">Empieza gratis. Paga solo cuando crezcas.</p>
+      </div>
+
+      <div class="grid md:grid-cols-3 gap-6 reveal-stagger">
+        <!-- Gratuito -->
+        <div class="card-glass p-8 rounded-2xl flex flex-col relative">
+          <div class="text-center">
+            <h3 class="text-lg font-semibold">Gratis</h3>
+            <p class="text-xs text-muted mt-1">Para empezar</p>
+            <div class="mt-4 text-3xl font-bold">$0 <span class="text-sm text-muted font-normal">/mes</span></div>
+            <ul class="mt-8 space-y-3 text-sm text-muted">
+              <li class="flex items-center justify-center gap-2">✓ 1 negocio</li>
+              <li class="flex items-center justify-center gap-2">✓ Hasta 50 clientes</li>
+              <li class="flex items-center justify-center gap-2">✓ Sellos QR ilimitados</li>
+              <li class="flex items-center justify-center gap-2">✓ Panel básico</li>
+            </ul>
+          </div>
+          <a href="#" class="mt-8 btn-glass w-full py-3 rounded-xl text-center font-semibold text-white block">Empezar gratis</a>
+        </div>
+        <!-- Pro (destacado) -->
+        <div class="card-glass p-8 rounded-2xl flex flex-col relative border-emerald-500/30 shadow-xl shadow-emerald-500/10">
+          <div class="absolute -top-4 left-1/2 -translate-x-1/2 bg-emerald-500 text-white text-xs font-bold px-3 py-1 rounded-full uppercase tracking-wider">Más popular</div>
+          <div class="text-center">
+            <h3 class="text-lg font-semibold">Pro</h3>
+            <p class="text-xs text-muted mt-1">Para negocios en crecimiento</p>
+            <div class="mt-4 text-3xl font-bold">$12 <span class="text-sm text-muted font-normal">/mes</span></div>
+            <ul class="mt-8 space-y-3 text-sm text-muted">
+              <li class="flex items-center justify-center gap-2">✓ Negocios ilimitados</li>
+              <li class="flex items-center justify-center gap-2">✓ Clientes ilimitados</li>
+              <li class="flex items-center justify-center gap-2">✓ Métricas avanzadas</li>
+              <li class="flex items-center justify-center gap-2">✓ Soporte prioritario</li>
+              <li class="flex items-center justify-center gap-2">✓ Dominio personalizado</li>
+            </ul>
+          </div>
+          <a href="#" class="mt-8 px-8 py-3 bg-emerald-500 hover:bg-emerald-400 w-full rounded-xl text-center font-semibold text-white block transition-all active:scale-95">Elegir Pro</a>
+        </div>
+        <!-- Empresa -->
+        <div class="card-glass p-8 rounded-2xl flex flex-col relative">
+          <div class="text-center">
+            <h3 class="text-lg font-semibold">Empresa</h3>
+            <p class="text-xs text-muted mt-1">Para cadenas y franquicias</p>
+            <div class="mt-4 text-3xl font-bold">Contacto <span class="text-sm text-muted font-normal">/mes</span></div>
+            <ul class="mt-8 space-y-3 text-sm text-muted">
+              <li class="flex items-center justify-center gap-2">✓ Todo de Pro</li>
+              <li class="flex items-center justify-center gap-2">✓ Múltiples ubicaciones</li>
+              <li class="flex items-center justify-center gap-2">✓ API y webhooks</li>
+              <li class="flex items-center justify-center gap-2">✓ SSO y permisos</li>
+              <li class="flex items-center justify-center gap-2">✓ Gestor dedicado</li>
+            </ul>
+          </div>
+          <a href="#" class="mt-8 btn-glass w-full py-3 rounded-xl text-center font-semibold text-white block">Contactar ventas</a>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- CTA -->
+  <section class="py-20 px-6 reveal">
+    <div class="max-w-3xl mx-auto card-glass rounded-2xl p-8 md:p-12 text-center relative overflow-hidden">
+      <div class="absolute top-0 left-0 w-full h-1 bg-gradient-to-r from-transparent via-emerald-500 to-transparent"></div>
+      <h2 class="text-3xl font-bold mb-4">¿Listo para fidelizar a tus clientes?</h2>
+      <p class="text-muted mb-8">Crea tu primera tarjeta de sellos en menos de 2 minutos. Sin tarjeta de crédito.</p>
+      <a href="#precios" class="px-8 py-3 bg-emerald-500 hover:bg-emerald-400 text-white font-semibold rounded-full inline-block transition-all active:scale-95 shadow-lg shadow-emerald-500/30">
+        Crear mi cuenta gratis
+      </a>
+    </div>
+  </section>
+
+  <!-- Footer -->
+  <footer class="border-t border-white/5 bg-black/20 py-12 px-6 reveal">
+    <div class="max-w-7xl mx-auto flex flex-col md:flex-row justify-between items-center gap-6">
+      <div class="flex items-center gap-2">
+        <div class="w-6 h-6 bg-emerald-500 rounded flex items-center justify-center">
+          <svg class="w-3.5 h-3.5 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"></path></svg>
+        </div>
+        <span class="font-bold text-lg">Sello<span class="text-emerald-400">Club</span></span>
+      </div>
+      <div class="flex gap-6 text-xs text-muted">
+        <a href="#" class="hover:text-emerald-400 transition-colors">Privacidad</a>
+        <a href="#" class="hover:text-emerald-400 transition-colors">Términos</a>
+        <a href="https://github.com/MarlonPimienta02/sellos" target="_blank" rel="noopener noreferrer" class="hover:text-emerald-400 transition-colors">GitHub</a>
+      </div>
+      <p class="text-xs text-muted">Hecho con ❤️ en Bogotá, Colombia</p>
+    </div>
+  </footer>
+
+  <script>
+    gsap.registerPlugin(ScrollTrigger);
+
+    // Navbar scroll effect
+    const nav = document.querySelector('nav');
+    window.addEventListener('scroll', () => {
+      if (window.scrollY > 50) {
+        nav.classList.add('bg-black/80');
+      } else {
+        nav.classList.remove('bg-black/80');
+      }
+    });
+
+    // Hero reveal animations
+    gsap.from('.reveal-stagger', {
+      y: 40,
+      opacity: 0,
+      duration: 0.8,
+      stagger: 0.15,
+      ease: 'power3.out',
+      scrollTrigger: { trigger: 'section:first-child', start: 'top 80%', toggleActions: 'play none none none' }
+    });
+
+    // Steps stagger
+    gsap.from('.step-item', {
+      y: 30,
+      opacity: 0,
+      duration: 0.7,
+      stagger: 0.2,
+      ease: 'power2.out',
+      scrollTrigger: { trigger: '#como-funciona', start: 'top 75%', toggleActions: 'play none none none' }
+    });
+
+    // Features cards
+    gsap.utils.toArray('.card-glass').forEach(card => {
+      gsap.from(card, {
+        y: 40,
+        opacity: 0,
+        duration: 0.8,
+        ease: 'power3.out',
+        scrollTrigger: { trigger: card, start: 'top 85%', toggleActions: 'play none none none' }
+      });
+    });
+
+    // Pricing cards lift
+    gsap.from('#precios .card-glass', {
+      y: 50,
+      opacity: 0,
+      duration: 0.8,
+      stagger: 0.15,
+      ease: 'power3.out',
+      scrollTrigger: { trigger: '#precios', start: 'top 80%', toggleActions: 'play none none none' }
+    });
+
+    // Subtle floating animation for hero visual
+    gsap.to('.hero-visual, .step-item', {
+      y: -10,
+      repeat: -1,
+      yoyo: true,
+      duration: 3,
+      ease: 'sine.inOut'
+    });
+  </script>
+</body>
+</html>
