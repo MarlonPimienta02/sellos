@@ -6,3 +6,12 @@ coverage/
 *.log
 .env*
 !.env.example
+
+# Secretos y configuración sensible — nunca commitear
+firebase-applet-config.json
+*.wallet-passes.json
+.wallet-data.json
+*.wallet-data.json
+secrets/
+*.key
+*.pem
