@@ -56,7 +56,7 @@ export function sanitizeImageUrl(url?: string): string | undefined {
   }
   try {
     const parsed = new URL(trimmed);
-    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+    if (parsed.protocol === 'https:') {
       return parsed.toString();
     }
   } catch {
@@ -135,8 +135,14 @@ export async function compressLogoFileToDataUrl(file: File): Promise<string> {
   throw new Error('No se pudo optimizar el logo para guardarlo. Intenta con una imagen más simple.');
 }
 
+function cryptoRandomHex(length: number): string {
+  const arr = new Uint8Array(length);
+  crypto.getRandomValues(arr);
+  return Array.from(arr, (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
 export function createSafeId(prefix = 'id'): string {
-  const random = Math.random().toString(36).slice(2, 8);
+  const random = cryptoRandomHex(4);
   const stamp = Date.now().toString(36);
   return `${prefix}_${stamp}_${random}`.replace(/[^a-zA-Z0-9_-]/g, '');
 }
@@ -155,7 +161,7 @@ export function generateReferralCode(name: string, id: string): string {
 export function generateCouponCode(businessId: string, cardId: string): string {
   const bizTag = businessId.replace(/[^a-zA-Z0-9]/g, '').toUpperCase().slice(-3) || 'SC';
   const cardTag = cardId.replace(/[^a-zA-Z0-9]/g, '').toUpperCase().slice(-3) || '00';
-  const rand = Math.random().toString(36).slice(2, 6).toUpperCase();
+  const rand = cryptoRandomHex(3).toUpperCase().slice(0, 4);
   return `CUP-${bizTag}${cardTag}-${rand}`;
 }
 
