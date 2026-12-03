@@ -982,14 +982,18 @@ async function startServer() {
   // -------------------------------------------------------------------------
   // Public Customer Registration & Card Hydration
   // -------------------------------------------------------------------------
-  app.post('/api/customers/register', publicWriteLimiter, (req: Request, res: Response) => {
+  app.post('/api/customers/register', publicWriteLimiter, async (req: Request, res: Response) => {
+    const authUser = await requireFirebaseAuth(req, res);
+    if (!authUser) return;
     const body = (req.body || {}) as Record<string, unknown>;
     const businessId = typeof body.businessId === 'string' ? body.businessId.trim() : '';
     const cardId =
       typeof body.cardId === 'string' && SAFE_ID_RE.test(body.cardId.trim())
         ? body.cardId.trim()
         : makeServerId('card');
-    const businessOwnerUid = sanitizeText(body.businessOwnerUid, 128, 'owner');
+    // Negocio propietario: siempre el uid del usuario autenticado. Nunca se acepta
+    // businessOwnerUid ni customerUid del cliente (serían falsificables).
+    const businessOwnerUid = authUser.uid;
     const customerName = sanitizeText(body.customerName, 100);
     const customerPhone = sanitizeText(body.customerPhone, 32);
 
@@ -1076,7 +1080,10 @@ async function startServer() {
     }
 
     const matches = appStore.cards.filter(
-      (c) => c.businessId === businessId && phonesMatchServer(c.customerPhone, rawPhone)
+      (c) =>
+        c.businessId === businessId &&
+        c.businessOwnerUid === authUser.uid &&
+        phonesMatchServer(c.customerPhone, rawPhone)
     );
     res.json({ card: matches[0] || null, matches });
   });
@@ -1175,7 +1182,9 @@ async function startServer() {
     const allowOfflineTimestamp = Boolean(body.isOfflineReplay);
     const bonusReferralAmount = clampInt(body.referralBonusStamps, 0, 5, 1);
     const businessName = sanitizeText(body.businessName, 100, 'Negocio SelloClub');
-    const businessOwnerUid = sanitizeText(body.businessOwnerUid, 128, authUser.uid);
+    // Negocio propietario: siempre el uid del usuario autenticado. Nunca se acepta
+    // businessOwnerUid del cliente (sería falsificable).
+    const businessOwnerUid = authUser.uid;
     const rewardTitle = sanitizeText(body.rewardTitle, 120, 'Recompensa al completar');
     const totalStampsRequired = clampInt(body.totalStampsRequired, 3, 20, 8);
 
@@ -1228,7 +1237,11 @@ async function startServer() {
     }
 
     let card = appStore.cards.find((c) => c.id === parsed.cardId);
-    const nowIso = typeof body.createdAt === 'string' ? body.createdAt : new Date().toISOString();
+    if (card && card.businessOwnerUid !== authUser.uid) {
+      res.status(403).json({ error: 'No tienes permisos sobre esta tarjeta.' });
+      return;
+    }
+    const nowIso = new Date().toISOString();
     if (!card) {
       if (!parsed.customerName || !parsed.customerPhone) {
         res.status(404).json({ error: 'Tarjeta de cliente no encontrada.' });
@@ -1426,7 +1439,9 @@ async function startServer() {
     }
 
     const businessName = sanitizeText(body.businessName, 100, 'Negocio SelloClub');
-    const businessOwnerUid = sanitizeText(body.businessOwnerUid, 128, authUser.uid);
+    // Negocio propietario: siempre el uid del usuario autenticado. Nunca se acepta
+    // businessOwnerUid del cliente (sería falsificable).
+    const businessOwnerUid = authUser.uid;
     const rewardTitle = sanitizeText(body.rewardTitle, 120, 'Recompensa al completar');
     const totalStampsRequired = clampInt(body.totalStampsRequired, 3, 20, 8);
     const bonusAmount = clampInt(body.referralBonusStamps, 1, 5, 1);
@@ -1683,19 +1698,28 @@ async function startServer() {
   // -------------------------------------------------------------------------
   // Notifications Endpoints (Create, List, Mark Read)
   // -------------------------------------------------------------------------
-  app.get('/api/notifications', publicReadLimiter, (req: Request, res: Response) => {
+  app.get('/api/notifications', publicReadLimiter, async (req: Request, res: Response) => {
+    const authUser = await requireFirebaseAuth(req, res);
+    if (!authUser) return;
+
     const cardId = typeof req.query.cardId === 'string' ? req.query.cardId.trim() : '';
     const businessId = typeof req.query.businessId === 'string' ? req.query.businessId.trim() : '';
 
     const list = appStore.notifications.filter((n) => {
       if (cardId && n.cardId !== cardId) return false;
       if (businessId && n.businessId !== businessId) return false;
+      // Solo notificaciones de tarjetas cuyo negocio pertenece al usuario autenticado
+      const card = appStore.cards.find((c) => c.id === n.cardId);
+      if (!card || card.businessOwnerUid !== authUser.uid) return false;
       return true;
     });
     res.json({ notifications: list });
   });
 
-  app.post('/api/notifications', publicWriteLimiter, (req: Request, res: Response) => {
+  app.post('/api/notifications', publicWriteLimiter, async (req: Request, res: Response) => {
+    const authUser = await requireFirebaseAuth(req, res);
+    if (!authUser) return;
+
     const body = (req.body || {}) as Record<string, unknown>;
     const businessId = typeof body.businessId === 'string' ? body.businessId.trim() : '';
     const cardId = typeof body.cardId === 'string' ? body.cardId.trim() : '';
@@ -1705,6 +1729,13 @@ async function startServer() {
 
     if (!SAFE_ID_RE.test(businessId) || !SAFE_ID_RE.test(cardId) || !title || !message) {
       res.status(400).json({ error: 'Campos de notificación incompletos.' });
+      return;
+    }
+
+    // Verificar propiedad de la tarjeta antes de crear la notificación
+    const card = appStore.cards.find((c) => c.id === cardId);
+    if (!card || card.businessOwnerUid !== authUser.uid || card.businessId !== businessId) {
+      res.status(403).json({ error: 'No tienes permiso para crear notificaciones para esta tarjeta.' });
       return;
     }
 
@@ -1726,24 +1757,39 @@ async function startServer() {
     res.status(201).json({ notification: created });
   });
 
-  app.patch('/api/notifications/:id/read', publicWriteLimiter, (req: Request, res: Response) => {
+  app.patch('/api/notifications/:id/read', publicWriteLimiter, async (req: Request, res: Response) => {
+    const authUser = await requireFirebaseAuth(req, res);
+    if (!authUser) return;
+
     const id = String(req.params.id || '').trim();
-    const found = appStore.notifications.find((n) => n.id === id);
-    if (found) {
-      found.isRead = true;
-      persistAppDataToDisk();
+    const notification = appStore.notifications.find((n) => n.id === id);
+    if (!notification) {
+      res.status(404).json({ error: 'Notificación no encontrada.' });
+      return;
     }
+    // Solo el dueño del negocio de la tarjeta puede marcarla como leída
+    const card = appStore.cards.find((c) => c.id === notification.cardId);
+    if (!card || card.businessOwnerUid !== authUser.uid) {
+      res.status(403).json({ error: 'No tienes permiso para marcar esta notificación como leída.' });
+      return;
+    }
+    notification.isRead = true;
+    persistAppDataToDisk();
     res.json({ ok: true, id, isRead: true });
   });
 
   // -------------------------------------------------------------------------
   // Digital Reward Coupons Endpoints (List + Validate)
   // -------------------------------------------------------------------------
-  app.get('/api/coupons', publicReadLimiter, (req: Request, res: Response) => {
+  app.get('/api/coupons', publicReadLimiter, async (req: Request, res: Response) => {
+    const authUser = await requireFirebaseAuth(req, res);
+    if (!authUser) return;
+
     const cardId = typeof req.query.cardId === 'string' ? req.query.cardId.trim() : '';
     const businessId = typeof req.query.businessId === 'string' ? req.query.businessId.trim() : '';
 
     const list = appStore.coupons.filter((c) => {
+      if (c.businessOwnerUid !== authUser.uid) return false;
       if (cardId && c.cardId !== cardId) return false;
       if (businessId && c.businessId !== businessId) return false;
       return true;
@@ -1768,6 +1814,10 @@ async function startServer() {
     );
     if (!coupon) {
       res.status(404).json({ error: 'Cupón no encontrado para este negocio.' });
+      return;
+    }
+    if (coupon.businessOwnerUid !== authUser.uid) {
+      res.status(403).json({ error: 'No tienes permiso para validar este cupón.' });
       return;
     }
     if (coupon.status === 'used') {

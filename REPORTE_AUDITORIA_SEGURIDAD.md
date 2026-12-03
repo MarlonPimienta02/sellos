@@ -79,11 +79,11 @@ Seguimos la metodología obligatoria del prompt de auditoría:
 | B3 | `POST /api/customers/register` — público, cliente controla `businessOwnerUid`/`customerUid`/`phone`/`name`/`qrToken` | ❌ FAIL CRÍTICO | Cliente puede crear registros de cliente a nombre de cualquier negocio y forjar `qrToken` |
 | B4 | `POST /api/stamps/scan` — auth, pero `businessOwnerUid` y `createdAt` controlados por cliente | ❌ FAIL | Cliente puede acuñar sellos para cualquier negocio y backdated `createdAt` |
 | B5 | `POST /api/referrals/scan-award` — auth, `businessOwnerUid` controlado por cliente | ❌ FAIL | Cliente puede premiar referidos a nombre de cualquier negocio |
-| B6 | `POST /api/coupons/validate` — auth, **sin** check de propiedad | ❌ FAIL | Validación de cupón sin verificar que el usuario pertenece al negocio |
+| B6 | `POST /api/coupons/validate` — auth, **con** check de propiedad `coupon.businessOwnerUid === authUser.uid` | ✅ CORREGIDO | Se agregó la verificación de propiedad antes de marcar el cupón como usado (server.ts) |
 | B7 | `GET /api/customers/lookup` — auth + lectura pública | ⚠️ AVISO | Lectura de clientes sin filtro claro de propiedad |
 | B8 | `POST /api/notifications`, `PATCH /api/notifications/:id/read` — públicos | ❌ FAIL | Escritura y lectura de notificaciones sin autenticación |
 | B9 | `GET /api/notifications` — lectura pública | ❌ FAIL | Listado de notificaciones sin auth |
-| B10 | `GET /api/coupons` — lectura pública | ❌ FAIL | Listado de cupones sin auth |
+| B10 | `GET /api/coupons` — requiere auth + filtra por `businessOwnerUid === authUser.uid` | ✅ CORREGIDO | Endpoint ahora exige `requireFirebaseAuth` y filtra cupones por propiedad del usuario (server.ts) |
 | B11 | Almacenamiento en memoria (`.wallet-passes.json`, `.wallet-data.json`) | ⚠️ AVISO | Pérdida de datos al reiniciar; no es una base de datos duradera ni con control de acceso |
 | B12 | `handleFirestoreError` filtra información de auth | ❌ FAIL | Expone `userId`, `email`, `emailVerified`, `isAnonymous`, `tenantId`, `providerInfo` por `console.error` y los relanza en el mensaje de error |
 
@@ -211,7 +211,7 @@ Seguimos la metodología obligatoria del prompt de auditoría:
 | S-03 | B | `/api/customers/register` público; cliente forja `businessOwnerUid`/`customerUid`/`qrToken` | Crítico | Abierto |
 | S-04 | D | `Math.random()` para IDs y cupones (no CSPRNG) | Alto | Abierto |
 | S-05 | C | Reglas DRAFT no adoptadas como `firestore.rules` activa | Alto | Abierto |
-| S-06 | H | API Key de Firebase real en `firebase-applet-config.json` (riesgo de commit) | Alto | Abierto |
+| S-06 | H | API Key de Firebase real en `firebase-applet-config.json` (excluida de git; archivo local conserva clave real) | Alto | Abierto |
 | S-07 | B | `handleFirestoreError` filtra datos de auth | Medio | Abierto |
 | S-08 | B | `/api/stamps/scan` `businessOwnerUid`/`createdAt` controlados por cliente | Medio | Abierto |
 | S-09 | B | `/api/referrals/scan-award` `businessOwnerUid` controlado por cliente | Medio | Abierto |
