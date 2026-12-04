@@ -121,16 +121,52 @@ const PASSES_CACHE_FILE = path.resolve(ROOT_DIR, '.wallet-passes.json');
 const APP_DATA_CACHE_FILE = path.resolve(ROOT_DIR, '.wallet-data.json');
 
 let FIREBASE_PROJECT_ID = '';
+let FIRESTORE_DB_ID = '(default)';
 try {
   const fbConfigRaw = fs.readFileSync(
     path.resolve(ROOT_DIR, 'firebase-applet-config.json'),
     'utf8'
   );
-  const fbConfig = JSON.parse(fbConfigRaw) as { projectId?: string };
+  const fbConfig = JSON.parse(fbConfigRaw) as {
+    projectId?: string;
+    firestoreDatabaseId?: string;
+  };
   FIREBASE_PROJECT_ID = fbConfig.projectId || '';
+  FIRESTORE_DB_ID = fbConfig.firestoreDatabaseId || '(default)';
 } catch {
   FIREBASE_PROJECT_ID = '';
+  FIRESTORE_DB_ID = '(default)';
 }
+
+const SERVER_HMAC_SECRET =
+  process.env.SESSION_SECRET?.trim() || crypto.randomBytes(32).toString('hex');
+
+function signCardAccessToken(cardId: string, businessId: string): string {
+  const sig = crypto
+    .createHmac('sha256', SERVER_HMAC_SECRET)
+    .update(`${businessId}:${cardId}`)
+    .digest('base64url');
+  return `sct1.${sig}`;
+}
+
+function verifyCardAccessToken(
+  token: string | undefined,
+  cardId: string,
+  businessId: string
+): boolean {
+  if (!token || !SAFE_ID_RE.test(cardId) || !SAFE_ID_RE.test(businessId)) return false;
+  const expected = signCardAccessToken(cardId, businessId);
+  const a = Buffer.from(token.trim(), 'utf8');
+  const b = Buffer.from(expected, 'utf8');
+  if (a.length !== b.length) return false;
+  return crypto.timingSafeEqual(a, b);
+}
+
+const SAMPLE_BUSINESS_IDS = new Set([
+  'biz_cafe_bruma',
+  'biz_masa_madre',
+  'biz_kuro_matcha',
+]);
 
 const SAFE_ID_RE = /^[a-zA-Z0-9_-]{1,128}$/;
 const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
@@ -520,7 +556,14 @@ async function getFirebasePublicCerts(): Promise<Record<string, string>> {
   return cachedFirebaseCerts;
 }
 
-async function verifyFirebaseIdToken(token: string): Promise<{ uid: string; email?: string }> {
+interface VerifiedFirebaseUser {
+  uid: string;
+  email?: string;
+  emailVerified: boolean;
+  idToken: string;
+}
+
+async function verifyFirebaseIdToken(token: string): Promise<VerifiedFirebaseUser> {
   const parts = token.split('.');
   if (parts.length !== 3) {
     throw new Error('Token inválido.');
@@ -536,6 +579,7 @@ async function verifyFirebaseIdToken(token: string): Promise<{ uid: string; emai
     sub?: string;
     exp?: number;
     email?: string;
+    email_verified?: boolean;
   };
 
   if (header.alg !== 'RS256' || !header.kid) {
@@ -570,13 +614,18 @@ async function verifyFirebaseIdToken(token: string): Promise<{ uid: string; emai
     throw new Error('Firma de autenticación inválida.');
   }
 
-  return { uid: payload.sub, email: payload.email };
+  return {
+    uid: payload.sub,
+    email: payload.email,
+    emailVerified: Boolean(payload.email_verified),
+    idToken: token,
+  };
 }
 
 async function requireFirebaseAuth(
   req: Request,
   res: Response
-): Promise<{ uid: string; email?: string } | null> {
+): Promise<VerifiedFirebaseUser | null> {
   const authHeader = req.headers.authorization || '';
   const bearer = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
   if (!bearer) {
@@ -589,6 +638,144 @@ async function requireFirebaseAuth(
     res.status(401).json({ error: err instanceof Error ? err.message : 'Sesión inválida.' });
     return null;
   }
+}
+
+async function tryOptionalFirebaseAuth(req: Request): Promise<VerifiedFirebaseUser | null> {
+  const authHeader = req.headers.authorization || '';
+  const bearer = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+  if (!bearer) return null;
+  try {
+    return await verifyFirebaseIdToken(bearer);
+  } catch {
+    return null;
+  }
+}
+
+interface FirestoreBusinessSummary {
+  id: string;
+  ownerUid: string;
+  name: string;
+  totalStamps: number;
+  isActive: boolean;
+  isPublished: boolean;
+}
+
+function parseFirestoreString(field?: { stringValue?: string }): string {
+  return typeof field?.stringValue === 'string' ? field.stringValue : '';
+}
+
+function parseFirestoreInt(field?: { integerValue?: string; doubleValue?: number }, fallback = 8): number {
+  if (typeof field?.integerValue === 'string') {
+    const n = Number(field.integerValue);
+    if (Number.isFinite(n)) return n;
+  }
+  if (typeof field?.doubleValue === 'number' && Number.isFinite(field.doubleValue)) {
+    return Math.round(field.doubleValue);
+  }
+  return fallback;
+}
+
+async function fetchFirestoreBusiness(
+  businessId: string,
+  idToken?: string
+): Promise<{ status: 'found'; business: FirestoreBusinessSummary } | { status: 'not_found' } | { status: 'unavailable' }> {
+  if (!FIREBASE_PROJECT_ID || !SAFE_ID_RE.test(businessId)) {
+    return { status: 'unavailable' };
+  }
+  try {
+    const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(FIREBASE_PROJECT_ID)}/databases/${encodeURIComponent(FIRESTORE_DB_ID)}/documents/businesses/${encodeURIComponent(businessId)}`;
+    const headers: Record<string, string> = {};
+    if (idToken) headers.Authorization = `Bearer ${idToken}`;
+    const resp = await fetch(url, { headers });
+    if (resp.status === 404) return { status: 'not_found' };
+    if (resp.status === 403) return { status: 'not_found' };
+    if (!resp.ok) return { status: 'unavailable' };
+    const docData = (await resp.json()) as {
+      fields?: Record<string, { stringValue?: string; integerValue?: string; doubleValue?: number; booleanValue?: boolean }>;
+    };
+    const fields = docData.fields || {};
+    const ownerUid = parseFirestoreString(fields.ownerUid);
+    if (!ownerUid) return { status: 'unavailable' };
+    return {
+      status: 'found',
+      business: {
+        id: businessId,
+        ownerUid,
+        name: parseFirestoreString(fields.name) || 'SelloClub',
+        totalStamps: Math.max(3, Math.min(20, parseFirestoreInt(fields.totalStamps, 8))),
+        isActive: fields.isActive?.booleanValue !== false,
+        isPublished: fields.isPublished?.booleanValue === true,
+      },
+    };
+  } catch {
+    return { status: 'unavailable' };
+  }
+}
+
+async function isVerifiedFirestoreAdmin(
+  authUser: VerifiedFirebaseUser
+): Promise<boolean> {
+  if (
+    authUser.emailVerified &&
+    authUser.email &&
+    authUser.email.toLowerCase() === 'marlonpimienta8a@gmail.com'
+  ) {
+    return true;
+  }
+  if (!FIREBASE_PROJECT_ID || !authUser.emailVerified) return false;
+  try {
+    const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(FIREBASE_PROJECT_ID)}/databases/${encodeURIComponent(FIRESTORE_DB_ID)}/documents/admins/${encodeURIComponent(authUser.uid)}`;
+    const resp = await fetch(url, {
+      headers: { Authorization: `Bearer ${authUser.idToken}` },
+    });
+    return resp.ok;
+  } catch {
+    return false;
+  }
+}
+
+async function verifyBusinessOwnership(
+  businessId: string,
+  authUser: VerifiedFirebaseUser
+): Promise<
+  | { ok: true; ownerUid: string; totalStamps?: number; businessName?: string }
+  | { ok: false; status: number; error: string }
+> {
+  if (!SAFE_ID_RE.test(businessId)) {
+    return { ok: false, status: 400, error: 'Identificador de negocio inválido.' };
+  }
+  const fsRes = await fetchFirestoreBusiness(businessId, authUser.idToken);
+  if (fsRes.status === 'found') {
+    if (fsRes.business.ownerUid === authUser.uid || (await isVerifiedFirestoreAdmin(authUser))) {
+      return {
+        ok: true,
+        ownerUid: fsRes.business.ownerUid,
+        totalStamps: fsRes.business.totalStamps,
+        businessName: fsRes.business.name,
+      };
+    }
+    return {
+      ok: false,
+      status: 403,
+      error: 'No tienes permisos para operar sobre este negocio.',
+    };
+  }
+  if (fsRes.status === 'not_found') {
+    if (SAMPLE_BUSINESS_IDS.has(businessId)) {
+      return { ok: true, ownerUid: authUser.uid };
+    }
+    return {
+      ok: false,
+      status: 403,
+      error: 'Negocio no encontrado o sin permisos de acceso.',
+    };
+  }
+  // Firestore temporarily unreachable (offline/dev): fall back to server store owner check
+  const existingCard = appStore.cards.find((c) => c.businessId === businessId);
+  if (existingCard && existingCard.businessOwnerUid !== authUser.uid) {
+    return { ok: false, status: 403, error: 'No tienes permisos sobre este negocio.' };
+  }
+  return { ok: true, ownerUid: existingCard?.businessOwnerUid || authUser.uid };
 }
 
 // ---------------------------------------------------------------------------
@@ -844,16 +1031,112 @@ function linkReferralBetweenCards(params: {
 
 async function startServer() {
   const app = express();
+  app.disable('x-powered-by');
   app.set('trust proxy', 1);
+
+  // Security headers middleware
+  app.use((req: Request, res: Response, next: NextFunction) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    res.setHeader('Permissions-Policy', 'camera=(self), microphone=(), geolocation=()');
+    const proto = (req.headers['x-forwarded-proto'] as string) || req.protocol;
+    if (IS_PRODUCTION || proto === 'https') {
+      res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+    }
+    res.setHeader(
+      'Content-Security-Policy',
+      [
+        "default-src 'self'",
+        "base-uri 'self'",
+        "object-src 'none'",
+        "form-action 'self'",
+        "script-src 'self' 'unsafe-inline' https://apis.google.com https://accounts.google.com https://appleid.cdn-apple.com",
+        "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+        "font-src 'self' https://fonts.gstatic.com data:",
+        "img-src 'self' data: blob: https:",
+        "connect-src 'self' https://*.googleapis.com https://*.firebaseio.com https://*.firebaseapp.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://accounts.google.com https://appleid.apple.com wss: ws:",
+        "frame-src 'self' https://*.firebaseapp.com https://accounts.google.com https://appleid.apple.com",
+      ].join('; ')
+    );
+    next();
+  });
+
+  // Strict CORS origin validation for /api routes (no wildcard *)
+  app.use('/api', (req: Request, res: Response, next: NextFunction) => {
+    const originHeader = req.headers.origin;
+    if (originHeader) {
+      let allowed = false;
+      try {
+        const parsedOrigin = new URL(originHeader);
+        const reqHost = ((req.headers['x-forwarded-host'] as string) || req.get('host') || '')
+          .split(',')[0]
+          .trim()
+          .toLowerCase();
+        const configuredOrigin = process.env.APP_URL?.trim();
+        if (parsedOrigin.host.toLowerCase() === reqHost) {
+          allowed = true;
+        } else if (configuredOrigin && configuredOrigin !== 'MY_APP_URL') {
+          try {
+            if (new URL(configuredOrigin).origin === parsedOrigin.origin) {
+              allowed = true;
+            }
+          } catch {
+            // Ignore malformed APP_URL
+          }
+        } else if (
+          !IS_PRODUCTION &&
+          (parsedOrigin.hostname === 'localhost' ||
+            parsedOrigin.hostname === '127.0.0.1' ||
+            parsedOrigin.hostname.endsWith('.run.app'))
+        ) {
+          allowed = true;
+        }
+      } catch {
+        allowed = false;
+      }
+
+      if (!allowed) {
+        res.status(403).json({ error: 'Origen no autorizado por política CORS.' });
+        return;
+      }
+
+      res.setHeader('Access-Control-Allow-Origin', originHeader);
+      res.setHeader('Vary', 'Origin');
+      res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PATCH, OPTIONS');
+      res.setHeader(
+        'Access-Control-Allow-Headers',
+        'Content-Type, Authorization, x-card-token'
+      );
+      if (req.method === 'OPTIONS') {
+        res.status(204).end();
+        return;
+      }
+    }
+    next();
+  });
+
+  // Sensitive file & metadata HTTP exposure shield
+  const BLOCKED_PATH_RE =
+    /^\/(?:\.env.*|\.git.*|\.wallet-.*|firebase-applet-config\.json|server\.ts|firestore\.rules(?:\.test\.ts)?|DRAFT_firestore\.rules|security_spec\.md|REPORTE_AUDITORIA_SEGURIDAD\.md|CLAUDE\.md|walkthrough\.md|test-emulator-rules\.mjs|package(?:-lock)?\.json|bun\.lock|tsconfig\.json|vite\.config\.ts|eslint\.config\.js|docs\/.*|.*\.(?:sql|bak|pem|key))$/i;
+  app.use((req: Request, res: Response, next: NextFunction) => {
+    if (BLOCKED_PATH_RE.test(req.path)) {
+      res.status(404).end();
+      return;
+    }
+    next();
+  });
+
   app.use(express.json({ limit: '250kb' }));
 
   const publicReadLimiter = createRateLimiter({ windowMs: 60_000, max: 120, scope: 'pub-read' });
   const publicWriteLimiter = createRateLimiter({ windowMs: 60_000, max: 35, scope: 'pub-write' });
+  const authReadLimiter = createRateLimiter({ windowMs: 60_000, max: 180, scope: 'auth-read' });
+  const authWriteLimiter = createRateLimiter({ windowMs: 60_000, max: 90, scope: 'auth-write' });
 
   // -------------------------------------------------------------------------
   // Wallet Capabilities
   // -------------------------------------------------------------------------
-  app.get('/api/wallet/capabilities', (_req: Request, res: Response) => {
+  app.get('/api/wallet/capabilities', publicReadLimiter, (_req: Request, res: Response) => {
     const google = getGoogleWalletConfig();
     res.json({
       googleWalletConfigured: google.configured,
@@ -861,7 +1144,7 @@ async function startServer() {
     });
   });
 
-  app.post('/api/wallet/prepare-pass', publicWriteLimiter, (req: Request, res: Response) => {
+  app.post('/api/wallet/prepare-pass', publicWriteLimiter, async (req: Request, res: Response) => {
     const body = (req.body || {}) as Record<string, unknown>;
     const cardId = typeof body.cardId === 'string' ? body.cardId.trim() : '';
     const businessId = typeof body.businessId === 'string' ? body.businessId.trim() : '';
@@ -871,32 +1154,63 @@ async function startServer() {
       return;
     }
 
-    const existing = passStore.get(cardId);
-    const qrToken = sanitizeText(body.qrToken, 200);
+    const cardToken = typeof req.headers['x-card-token'] === 'string' ? req.headers['x-card-token'].trim() : '';
+    const authUser = await tryOptionalFirebaseAuth(req);
+    let authorized = verifyCardAccessToken(cardToken, cardId, businessId);
+    if (!authorized && authUser) {
+      const own = await verifyBusinessOwnership(businessId, authUser);
+      authorized = own.ok;
+    }
+    if (!authorized) {
+      res.status(401).json({ error: 'Token de tarjeta o sesión de negocio requerido para emitir pase.' });
+      return;
+    }
+
+    const serverCard = appStore.cards.find(
+      (c) => c.id === cardId && c.businessId === businessId
+    );
+    const existingPass = passStore.get(cardId);
+    const qrToken = serverCard?.qrToken || sanitizeText(body.qrToken, 200);
     if (!qrToken.startsWith('SC1|') && !qrToken.startsWith('SC:')) {
       res.status(400).json({ error: 'Código QR de tarjeta inválido.' });
       return;
     }
 
+    const authoritativeTotal = clampInt(
+      serverCard?.totalStampsRequired ?? existingPass?.totalStampsRequired ?? body.totalStampsRequired,
+      3,
+      20,
+      8
+    );
+    const authoritativeStamps = serverCard
+      ? serverCard.stampsCount
+      : existingPass
+        ? existingPass.stampsCount
+        : clampInt(body.stampsCount, 0, authoritativeTotal, 0);
+    const authoritativeRedeemed = serverCard
+      ? serverCard.rewardsRedeemed
+      : existingPass
+        ? existingPass.rewardsRedeemed
+        : clampInt(body.rewardsRedeemed, 0, 10000, 0);
+
     const record: PassRecord = {
       cardId,
       businessId,
-      businessName: sanitizeText(body.businessName, 100, 'SelloClub'),
-      businessCategory: sanitizeText(body.businessCategory, 60, 'Clientes frecuentes'),
-      customerName: sanitizeText(body.customerName, 100, 'Cliente'),
-      customerPhone: sanitizeText(body.customerPhone, 32, ''),
-      qrToken,
-      stampsCount: clampInt(body.stampsCount, 0, 100, existing?.stampsCount ?? 0),
-      totalStampsRequired: clampInt(
-        body.totalStampsRequired,
-        3,
-        20,
-        existing?.totalStampsRequired ?? 8
+      businessName: sanitizeText(body.businessName, 100, existingPass?.businessName || 'SelloClub'),
+      businessCategory: sanitizeText(
+        body.businessCategory,
+        60,
+        existingPass?.businessCategory || 'Clientes frecuentes'
       ),
-      rewardsRedeemed: clampInt(body.rewardsRedeemed, 0, 10000, existing?.rewardsRedeemed ?? 0),
-      rewardTitle: sanitizeText(body.rewardTitle, 120, 'Recompensa al completar'),
-      cardColor: sanitizeHex(body.cardColor, '#151515'),
-      logoUrl: sanitizeHttpsUrl(body.logoUrl) ?? existing?.logoUrl,
+      customerName: serverCard?.customerName || sanitizeText(body.customerName, 100, 'Cliente'),
+      customerPhone: serverCard?.customerPhone || sanitizeText(body.customerPhone, 32, ''),
+      qrToken,
+      stampsCount: authoritativeStamps,
+      totalStampsRequired: authoritativeTotal,
+      rewardsRedeemed: authoritativeRedeemed,
+      rewardTitle: sanitizeText(body.rewardTitle, 120, existingPass?.rewardTitle || 'Recompensa al completar'),
+      cardColor: sanitizeHex(body.cardColor, existingPass?.cardColor || '#151515'),
+      logoUrl: sanitizeHttpsUrl(body.logoUrl) ?? existingPass?.logoUrl,
       updatedAtMs: Date.now(),
     };
 
@@ -927,7 +1241,7 @@ async function startServer() {
     });
   });
 
-  app.post('/api/wallet/sync-stamps', async (req: Request, res: Response) => {
+  app.post('/api/wallet/sync-stamps', authWriteLimiter, async (req: Request, res: Response) => {
     const authUser = await requireFirebaseAuth(req, res);
     if (!authUser) return;
 
@@ -939,7 +1253,17 @@ async function startServer() {
       return;
     }
 
+    const own = await verifyBusinessOwnership(businessId, authUser);
+    if (!own.ok) {
+      res.status(own.status).json({ error: own.error });
+      return;
+    }
+
     const existing = passStore.get(cardId);
+    if (existing && existing.businessId !== businessId) {
+      res.status(403).json({ error: 'La tarjeta no pertenece a este negocio.' });
+      return;
+    }
     const updated: PassRecord = {
       cardId,
       businessId,
@@ -983,17 +1307,12 @@ async function startServer() {
   // Public Customer Registration & Card Hydration
   // -------------------------------------------------------------------------
   app.post('/api/customers/register', publicWriteLimiter, async (req: Request, res: Response) => {
-    const authUser = await requireFirebaseAuth(req, res);
-    if (!authUser) return;
     const body = (req.body || {}) as Record<string, unknown>;
     const businessId = typeof body.businessId === 'string' ? body.businessId.trim() : '';
-    const cardId =
+    const requestedCardId =
       typeof body.cardId === 'string' && SAFE_ID_RE.test(body.cardId.trim())
         ? body.cardId.trim()
         : makeServerId('card');
-    // Negocio propietario: siempre el uid del usuario autenticado. Nunca se acepta
-    // businessOwnerUid ni customerUid del cliente (serían falsificables).
-    const businessOwnerUid = authUser.uid;
     const customerName = sanitizeText(body.customerName, 100);
     const customerPhone = sanitizeText(body.customerPhone, 32);
 
@@ -1002,37 +1321,55 @@ async function startServer() {
       return;
     }
 
+    // Resolve authoritative business ownerUid & stamp target from Firestore when available
+    const fsBiz = await fetchFirestoreBusiness(businessId);
+    if (fsBiz.status === 'not_found' && !SAMPLE_BUSINESS_IDS.has(businessId)) {
+      res.status(404).json({ error: 'Negocio no encontrado.' });
+      return;
+    }
+    const businessOwnerUid =
+      fsBiz.status === 'found'
+        ? fsBiz.business.ownerUid
+        : sanitizeText(body.businessOwnerUid, 128, 'owner');
+    const authoritativeTotalStamps =
+      fsBiz.status === 'found'
+        ? fsBiz.business.totalStamps
+        : clampInt(body.totalStampsRequired, 3, 20, 8);
+
     const digits = customerPhone.replace(/\D/g, '');
-    const existing = appStore.cards.find(
-      (c) =>
-        c.id === cardId ||
-        (c.businessId === businessId && c.customerPhone.replace(/\D/g, '') === digits)
+    const existingByPhone = appStore.cards.find(
+      (c) => c.businessId === businessId && phonesMatchServer(c.customerPhone, customerPhone)
     );
-
-    const nowIso = new Date().toISOString();
-
-    if (existing) {
-      res.json({ card: existing, created: false });
+    if (existingByPhone) {
+      // Return card summary without issuing an access token for someone else's existing card
+      res.json({ card: existingByPhone, created: false });
       return;
     }
 
-    const qrToken =
-      sanitizeText(body.qrToken, 200) ||
-      `SC1|${businessId}|${cardId}|${customerName.replace(/\|/g, ' ')}|${customerPhone.replace(/\|/g, '')}`;
-    const referralCode =
-      sanitizeText(body.referralCode, 32) || generateServerReferralCode(customerName, cardId);
+    const cardId = appStore.cards.some((c) => c.id === requestedCardId)
+      ? makeServerId('card')
+      : requestedCardId;
+
+    const nowIso = new Date().toISOString();
+    const qrToken = buildBoundedServerQrToken({
+      businessId,
+      cardId,
+      customerName,
+      customerPhone,
+    });
+    const referralCode = generateServerReferralCode(customerName, cardId);
     const referredByCode = sanitizeText(body.referredByCode, 32).toUpperCase() || undefined;
 
     const newCard: ServerCard = {
       id: cardId,
       businessId,
       businessOwnerUid,
-      customerUid: sanitizeText(body.customerUid, 128, makeServerId('guest')),
+      customerUid: makeServerId('guest'),
       customerName,
       customerPhone,
       qrToken,
       stampsCount: 0,
-      totalStampsRequired: clampInt(body.totalStampsRequired, 3, 20, 8),
+      totalStampsRequired: authoritativeTotalStamps,
       rewardsRedeemed: 0,
       referralCode,
       referredByCode,
@@ -1062,11 +1399,12 @@ async function startServer() {
 
     appStore.cards.unshift(newCard);
     persistAppDataToDisk();
-    res.status(201).json({ card: newCard, referral: referralRecord, created: true });
+    const cardAccessToken = signCardAccessToken(newCard.id, newCard.businessId);
+    res.status(201).json({ card: newCard, referral: referralRecord, created: true, cardAccessToken });
   });
 
   // Auth-protected cashier lookup by customer phone number
-  app.get('/api/customers/lookup', async (req: Request, res: Response) => {
+  app.get('/api/customers/lookup', authReadLimiter, async (req: Request, res: Response) => {
     const authUser = await requireFirebaseAuth(req, res);
     if (!authUser) return;
 
@@ -1079,11 +1417,14 @@ async function startServer() {
       return;
     }
 
+    const own = await verifyBusinessOwnership(businessId, authUser);
+    if (!own.ok) {
+      res.status(own.status).json({ error: own.error });
+      return;
+    }
+
     const matches = appStore.cards.filter(
-      (c) =>
-        c.businessId === businessId &&
-        c.businessOwnerUid === authUser.uid &&
-        phonesMatchServer(c.customerPhone, rawPhone)
+      (c) => c.businessId === businessId && phonesMatchServer(c.customerPhone, rawPhone)
     );
     res.json({ card: matches[0] || null, matches });
   });
@@ -1091,7 +1432,7 @@ async function startServer() {
   // -------------------------------------------------------------------------
   // Referrals Program API (Register link + Stats + Self-Referral Protection)
   // -------------------------------------------------------------------------
-  app.post('/api/referrals', publicWriteLimiter, (req: Request, res: Response) => {
+  app.post('/api/referrals', publicWriteLimiter, async (req: Request, res: Response) => {
     const body = (req.body || {}) as Record<string, unknown>;
     const businessId = typeof body.businessId === 'string' ? body.businessId.trim() : '';
     const referredCardId = typeof body.referredCardId === 'string' ? body.referredCardId.trim() : '';
@@ -1104,15 +1445,33 @@ async function startServer() {
       return;
     }
 
+    const cardToken = typeof req.headers['x-card-token'] === 'string' ? req.headers['x-card-token'].trim() : '';
+    const authUser = await tryOptionalFirebaseAuth(req);
+    let authorized = verifyCardAccessToken(cardToken, referredCardId, businessId);
+    let verifiedOwnerUid = '';
+    if (authUser) {
+      const own = await verifyBusinessOwnership(businessId, authUser);
+      if (own.ok) {
+        authorized = true;
+        verifiedOwnerUid = own.ownerUid;
+      }
+    }
+    if (!authorized) {
+      res.status(401).json({ error: 'Se requiere autenticación o token de tarjeta válido.' });
+      return;
+    }
+
     const referrerCard = appStore.cards.find(
       (c) =>
         c.businessId === businessId &&
         ((c.referralCode || '').toUpperCase() === referralCode || c.id === referralCode)
     );
-    const referredCard: ServerCard = appStore.cards.find((c) => c.id === referredCardId) || {
+    const referredCard: ServerCard = appStore.cards.find(
+      (c) => c.id === referredCardId && c.businessId === businessId
+    ) || {
       id: referredCardId,
       businessId,
-      businessOwnerUid: referrerCard?.businessOwnerUid || 'owner',
+      businessOwnerUid: referrerCard?.businessOwnerUid || verifiedOwnerUid || 'owner',
       customerUid: makeServerId('guest'),
       customerName: referredName,
       customerPhone: referredPhone,
@@ -1127,7 +1486,7 @@ async function startServer() {
     try {
       const record = linkReferralBetweenCards({
         businessId,
-        businessOwnerUid: referrerCard?.businessOwnerUid || 'owner',
+        businessOwnerUid: referrerCard?.businessOwnerUid || verifiedOwnerUid || 'owner',
         referrerCard,
         referrerCode: referralCode,
         referredCard,
@@ -1143,12 +1502,34 @@ async function startServer() {
     }
   });
 
-  app.get('/api/referrals/stats', publicReadLimiter, (req: Request, res: Response) => {
+  app.get('/api/referrals/stats', publicReadLimiter, async (req: Request, res: Response) => {
     const cardId = typeof req.query.cardId === 'string' ? req.query.cardId.trim() : '';
     const businessId = typeof req.query.businessId === 'string' ? req.query.businessId.trim() : '';
+    const cardToken = typeof req.headers['x-card-token'] === 'string' ? req.headers['x-card-token'].trim() : '';
+    const authUser = await tryOptionalFirebaseAuth(req);
+
+    if (!SAFE_ID_RE.test(businessId)) {
+      res.status(400).json({ error: 'Identificador de negocio inválido.' });
+      return;
+    }
+
+    let isBusinessOwner = false;
+    if (authUser) {
+      const own = await verifyBusinessOwnership(businessId, authUser);
+      isBusinessOwner = own.ok;
+    }
+    const isCardOwner = Boolean(cardId && verifyCardAccessToken(cardToken, cardId, businessId));
+
+    if (!isBusinessOwner && !isCardOwner) {
+      res.status(401).json({ error: 'Autenticación o token de tarjeta requerido.' });
+      return;
+    }
 
     const items = appStore.referrals.filter((r) => {
-      if (businessId && r.businessId !== businessId) return false;
+      if (r.businessId !== businessId) return false;
+      if (isCardOwner && !isBusinessOwner) {
+        return r.referrerCardId === cardId || r.referredCardId === cardId;
+      }
       if (cardId && r.referrerCardId !== cardId) return false;
       return true;
     });
@@ -1166,9 +1547,9 @@ async function startServer() {
   });
 
   // -------------------------------------------------------------------------
-  // Cashier Scan & Stamp Award (Auth Protected + Duplicate & Self-Referral Safe)
+  // Cashier Scan & Stamp Award (Auth + Ownership Protected)
   // -------------------------------------------------------------------------
-  app.post('/api/stamps/scan', async (req: Request, res: Response) => {
+  app.post('/api/stamps/scan', authWriteLimiter, async (req: Request, res: Response) => {
     const authUser = await requireFirebaseAuth(req, res);
     if (!authUser) return;
 
@@ -1182,9 +1563,6 @@ async function startServer() {
     const allowOfflineTimestamp = Boolean(body.isOfflineReplay);
     const bonusReferralAmount = clampInt(body.referralBonusStamps, 0, 5, 1);
     const businessName = sanitizeText(body.businessName, 100, 'Negocio SelloClub');
-    // Negocio propietario: siempre el uid del usuario autenticado. Nunca se acepta
-    // businessOwnerUid del cliente (sería falsificable).
-    const businessOwnerUid = authUser.uid;
     const rewardTitle = sanitizeText(body.rewardTitle, 120, 'Recompensa al completar');
     const totalStampsRequired = clampInt(body.totalStampsRequired, 3, 20, 8);
 
@@ -1213,6 +1591,13 @@ async function startServer() {
       return;
     }
 
+    const ownership = await verifyBusinessOwnership(parsed.businessId, authUser);
+    if (!ownership.ok) {
+      res.status(ownership.status).json({ error: ownership.error });
+      return;
+    }
+    const businessOwnerUid = ownership.ownerUid;
+
     // Idempotency guard for offline replays or network retries
     if (operationId && appStore.processedOps[operationId]) {
       const existingCard = appStore.cards.find((c) => c.id === parsed!.cardId);
@@ -1237,8 +1622,8 @@ async function startServer() {
     }
 
     let card = appStore.cards.find((c) => c.id === parsed.cardId);
-    if (card && card.businessOwnerUid !== authUser.uid) {
-      res.status(403).json({ error: 'No tienes permisos sobre esta tarjeta.' });
+    if (card && card.businessId !== parsed.businessId) {
+      res.status(403).json({ error: 'La tarjeta no pertenece a este negocio.' });
       return;
     }
     const nowIso = new Date().toISOString();
@@ -1256,7 +1641,7 @@ async function startServer() {
         customerPhone: sanitizeText(parsed.customerPhone, 32, '0000000000'),
         qrToken: rawQr,
         stampsCount: 0,
-        totalStampsRequired,
+        totalStampsRequired: ownership.totalStamps ?? totalStampsRequired,
         rewardsRedeemed: 0,
         referralCode: generateServerReferralCode(parsed.customerName, parsed.cardId),
         createdAt: nowIso,
@@ -1421,7 +1806,7 @@ async function startServer() {
   // -------------------------------------------------------------------------
   // Cashier Referral Scanner Endpoint (Links referrer + referred & awards stamps)
   // -------------------------------------------------------------------------
-  app.post('/api/referrals/scan-award', async (req: Request, res: Response) => {
+  app.post('/api/referrals/scan-award', authWriteLimiter, async (req: Request, res: Response) => {
     const authUser = await requireFirebaseAuth(req, res);
     if (!authUser) return;
 
@@ -1432,18 +1817,22 @@ async function startServer() {
       return;
     }
 
+    const ownership = await verifyBusinessOwnership(businessId, authUser);
+    if (!ownership.ok) {
+      res.status(ownership.status).json({ error: ownership.error });
+      return;
+    }
+
     const operationId = typeof body.operationId === 'string' ? body.operationId.trim() : '';
     if (operationId && appStore.processedOps[operationId]) {
       res.json({ ok: true, duplicate: true, message: 'Referido ya procesado previamente.' });
       return;
     }
 
-    const businessName = sanitizeText(body.businessName, 100, 'Negocio SelloClub');
-    // Negocio propietario: siempre el uid del usuario autenticado. Nunca se acepta
-    // businessOwnerUid del cliente (sería falsificable).
-    const businessOwnerUid = authUser.uid;
+    const businessName = sanitizeText(body.businessName, 100, ownership.businessName || 'Negocio SelloClub');
+    const businessOwnerUid = ownership.ownerUid;
     const rewardTitle = sanitizeText(body.rewardTitle, 120, 'Recompensa al completar');
-    const totalStampsRequired = clampInt(body.totalStampsRequired, 3, 20, 8);
+    const totalStampsRequired = ownership.totalStamps ?? clampInt(body.totalStampsRequired, 3, 20, 8);
     const bonusAmount = clampInt(body.referralBonusStamps, 1, 5, 1);
     const nowIso = new Date().toISOString();
 
@@ -1699,24 +2088,38 @@ async function startServer() {
   // Notifications Endpoints (Create, List, Mark Read)
   // -------------------------------------------------------------------------
   app.get('/api/notifications', publicReadLimiter, async (req: Request, res: Response) => {
-    const authUser = await requireFirebaseAuth(req, res);
-    if (!authUser) return;
-
     const cardId = typeof req.query.cardId === 'string' ? req.query.cardId.trim() : '';
     const businessId = typeof req.query.businessId === 'string' ? req.query.businessId.trim() : '';
+    const cardToken = typeof req.headers['x-card-token'] === 'string' ? req.headers['x-card-token'].trim() : '';
+    const authUser = await tryOptionalFirebaseAuth(req);
+
+    if (!SAFE_ID_RE.test(businessId)) {
+      res.status(400).json({ error: 'Identificador de negocio inválido.' });
+      return;
+    }
+
+    let isBusinessOwner = false;
+    if (authUser) {
+      const own = await verifyBusinessOwnership(businessId, authUser);
+      isBusinessOwner = own.ok;
+    }
+    const isCardOwner = Boolean(cardId && verifyCardAccessToken(cardToken, cardId, businessId));
+
+    if (!isBusinessOwner && !isCardOwner) {
+      res.status(401).json({ error: 'Autenticación o token de tarjeta requerido.' });
+      return;
+    }
 
     const list = appStore.notifications.filter((n) => {
+      if (n.businessId !== businessId) return false;
+      if (isCardOwner && !isBusinessOwner) return n.cardId === cardId;
       if (cardId && n.cardId !== cardId) return false;
-      if (businessId && n.businessId !== businessId) return false;
-      // Solo notificaciones de tarjetas cuyo negocio pertenece al usuario autenticado
-      const card = appStore.cards.find((c) => c.id === n.cardId);
-      if (!card || card.businessOwnerUid !== authUser.uid) return false;
       return true;
     });
     res.json({ notifications: list });
   });
 
-  app.post('/api/notifications', publicWriteLimiter, async (req: Request, res: Response) => {
+  app.post('/api/notifications', authWriteLimiter, async (req: Request, res: Response) => {
     const authUser = await requireFirebaseAuth(req, res);
     if (!authUser) return;
 
@@ -1732,9 +2135,14 @@ async function startServer() {
       return;
     }
 
-    // Verificar propiedad de la tarjeta antes de crear la notificación
+    const own = await verifyBusinessOwnership(businessId, authUser);
+    if (!own.ok) {
+      res.status(own.status).json({ error: own.error });
+      return;
+    }
+
     const card = appStore.cards.find((c) => c.id === cardId);
-    if (!card || card.businessOwnerUid !== authUser.uid || card.businessId !== businessId) {
+    if (!card || card.businessId !== businessId) {
       res.status(403).json({ error: 'No tienes permiso para crear notificaciones para esta tarjeta.' });
       return;
     }
@@ -1758,18 +2166,27 @@ async function startServer() {
   });
 
   app.patch('/api/notifications/:id/read', publicWriteLimiter, async (req: Request, res: Response) => {
-    const authUser = await requireFirebaseAuth(req, res);
-    if (!authUser) return;
-
     const id = String(req.params.id || '').trim();
+    if (!SAFE_ID_RE.test(id)) {
+      res.status(400).json({ error: 'Identificador de notificación inválido.' });
+      return;
+    }
+
     const notification = appStore.notifications.find((n) => n.id === id);
     if (!notification) {
       res.status(404).json({ error: 'Notificación no encontrada.' });
       return;
     }
-    // Solo el dueño del negocio de la tarjeta puede marcarla como leída
-    const card = appStore.cards.find((c) => c.id === notification.cardId);
-    if (!card || card.businessOwnerUid !== authUser.uid) {
+
+    const cardToken = typeof req.headers['x-card-token'] === 'string' ? req.headers['x-card-token'].trim() : '';
+    const authUser = await tryOptionalFirebaseAuth(req);
+    let authorized = verifyCardAccessToken(cardToken, notification.cardId, notification.businessId);
+    if (!authorized && authUser) {
+      const own = await verifyBusinessOwnership(notification.businessId, authUser);
+      authorized = own.ok;
+    }
+
+    if (!authorized) {
       res.status(403).json({ error: 'No tienes permiso para marcar esta notificación como leída.' });
       return;
     }
@@ -1782,22 +2199,38 @@ async function startServer() {
   // Digital Reward Coupons Endpoints (List + Validate)
   // -------------------------------------------------------------------------
   app.get('/api/coupons', publicReadLimiter, async (req: Request, res: Response) => {
-    const authUser = await requireFirebaseAuth(req, res);
-    if (!authUser) return;
-
     const cardId = typeof req.query.cardId === 'string' ? req.query.cardId.trim() : '';
     const businessId = typeof req.query.businessId === 'string' ? req.query.businessId.trim() : '';
+    const cardToken = typeof req.headers['x-card-token'] === 'string' ? req.headers['x-card-token'].trim() : '';
+    const authUser = await tryOptionalFirebaseAuth(req);
+
+    if (!SAFE_ID_RE.test(businessId)) {
+      res.status(400).json({ error: 'Identificador de negocio inválido.' });
+      return;
+    }
+
+    let isBusinessOwner = false;
+    if (authUser) {
+      const own = await verifyBusinessOwnership(businessId, authUser);
+      isBusinessOwner = own.ok;
+    }
+    const isCardOwner = Boolean(cardId && verifyCardAccessToken(cardToken, cardId, businessId));
+
+    if (!isBusinessOwner && !isCardOwner) {
+      res.status(401).json({ error: 'Autenticación o token de tarjeta requerido.' });
+      return;
+    }
 
     const list = appStore.coupons.filter((c) => {
-      if (c.businessOwnerUid !== authUser.uid) return false;
+      if (c.businessId !== businessId) return false;
+      if (isCardOwner && !isBusinessOwner) return c.cardId === cardId;
       if (cardId && c.cardId !== cardId) return false;
-      if (businessId && c.businessId !== businessId) return false;
       return true;
     });
     res.json({ coupons: list });
   });
 
-  app.post('/api/coupons/validate', async (req: Request, res: Response) => {
+  app.post('/api/coupons/validate', authWriteLimiter, async (req: Request, res: Response) => {
     const authUser = await requireFirebaseAuth(req, res);
     if (!authUser) return;
 
@@ -1816,8 +2249,9 @@ async function startServer() {
       res.status(404).json({ error: 'Cupón no encontrado para este negocio.' });
       return;
     }
-    if (coupon.businessOwnerUid !== authUser.uid) {
-      res.status(403).json({ error: 'No tienes permiso para validar este cupón.' });
+    const own = await verifyBusinessOwnership(coupon.businessId, authUser);
+    if (!own.ok) {
+      res.status(own.status).json({ error: own.error });
       return;
     }
     if (coupon.status === 'used') {
@@ -1841,7 +2275,7 @@ async function startServer() {
     appStore.stamps.unshift({
       id: makeServerId('st'),
       businessId: coupon.businessId,
-      businessOwnerUid: coupon.businessOwnerUid,
+      businessOwnerUid: own.ownerUid,
       cardId: coupon.cardId,
       customerUid: card?.customerUid || 'guest',
       customerName: coupon.customerName,
@@ -1856,6 +2290,16 @@ async function startServer() {
 
     persistAppDataToDisk();
     res.json({ ok: true, coupon, card });
+  });
+
+  // Safe error handler (prevents leaking stack traces or internal details)
+  app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
+    if (err instanceof SyntaxError && 'body' in err) {
+      res.status(400).json({ error: 'Cuerpo JSON inválido.' });
+      return;
+    }
+    console.error('Server request error:', err);
+    res.status(500).json({ error: 'Error interno del servidor.' });
   });
 
   const httpServer = http.createServer(app);

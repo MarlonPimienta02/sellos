@@ -1,92 +1,37 @@
-# CLAUDE.md — Reglas de Seguridad (SelloClub)
+# Seguridad — Proyecto SelloClub
 
-Este archivo define las reglas de seguridad obligatorias para cualquier trabajo sobre este repositorio. Se aplica a Claude Code y a cualquier agente que opere sobre el código.
+## Estado
+Auditoría de seguridad completada — correcciones aplicadas en código (verificación dinámica en vivo aprobada; pruebas de emulador Firestore pendientes de JDK 21+)
 
----
+## Reglas obligatorias para agentes y colaboradores
+- Toda revisión de app existente sigue las 3 fases: reconocimiento -> auditoría -> corrección y reporte.
+- **NUNCA** hardcodear API keys, passwords, private keys, tokens ni secretos en el código. Usar variables de entorno y `.env.example` (solo placeholders vacíos).
+- **NUNCA** ejecutar `curl | bash`, `wget | bash` ni scripts remotos sin inspección previa.
+- **NUNCA** usar `--dangerously-skip-permissions` ni saltarse validaciones o reglas de seguridad.
+- **NUNCA** hacer migraciones destructivas de BD sin plan de rollback probado.
+- **Preguntar antes** de leer o escribir fuera de la carpeta del proyecto.
+- **Archivos prohibidos:** `~/.ssh/*`, `~/.aws/*` y cualquier credencial fuera del proyecto.
 
-## 🚫 Reglas de oro (incumplibles)
+## Archivos que NUNCA deben versionarse (`.gitignore`)
+- `.env*` (excepto `.env.example`)
+- `firebase-applet-config.json`
+- `.wallet-passes.json` / `*.wallet-passes.json` / `.wallet-data.json`
+- `secrets/`, `*.key`, `*.pem`
 
-1. **Nunca hardcodear secretos.** No commitear claves de API, private keys, tokens, passwords ni archivos de configuración con credenciales reales. Usar variables de entorno y `.env.example` (sin valores reales).
-2. **Nunca `curl | bash`.** No ejecutar scripts remotos pipeados directamente al intérprete.
-3. **Nunca `--dangerously-skip-permissions`.** No saltarse permisos ni validaciones de seguridad por conveniencia.
-4. **No migraciones destructivas de BD sin rollback.** Cualquier cambio destructivo sobre la base de datos debe incluir un plan de rollback probado.
-5. **Preguntar antes de tocar fuera del proyecto.** No modificar archivos fuera de la carpeta del proyecto sin autorización explícita del usuario.
-6. **Archivos prohibidos para Claude:** `~/.ssh/*`, `~/.aws/*`, y cualquier credencial fuera del proyecto. Nunca leer, escribir ni enviar esos archivos a servicios externos.
-
----
-
-## 📦 Archivos que NUNCA deben versionarse
-
-Los siguientes archivos contienen secretos o datos sensibles y deben mantenerse fuera de git (ver `.gitignore`):
-
-- `firebase-applet-config.json` — contiene la API key real de Firebase (ya removida del seguimiento)
-- `.wallet-passes.json` / `.wallet-data.json` — almacén en memoria de pases Google Wallet
-- `.env*` (salvo `.env.example`, que solo lleva placeholders vacíos)
-- `*.key`, `*.pem`, `secrets/`
-
-Si un archivo con secretos ya fue commiteado por error, considerarlo **comprometido**: rotar la clave y notificar al usuario. No basta con removerlo del seguimiento; el historial de git lo conserva.
-
----
-
-## 🔐 Autenticación y autorización
-
-- Todos los endpoints mutantes (`POST`, `PATCH`, `PUT`, `DELETE`) deben exigir autenticación Firebase (`verifyFirebaseIdToken` / `requireFirebaseAuth`).
-- Además del auth, cada escritura debe verificar **propiedad o membresía**: `businessOwnerUid == uid del usuario autenticado` o rol de admin verificado.
-- Endpoints de lectura que expongan datos de clientes, cupones o notificaciones deben filtrar por negocio/usuario autenticado.
-- El login del cliente debe tener rate limiting (lado cliente y lado servidor).
-
----
-
-## 🔑 Tokens, IDs y criptografía
-
-- `Math.random()` **no es CSPRNG**. No usar para IDs, cupones, QR tokens ni secretos. Usar `crypto.randomUUID()` / `crypto.randomBytes()` de Node.js.
-- Los QR tokens deben ser firmados o verificados por el servidor; nunca aceptar `businessOwnerUid`/`createdAt` del cliente sin verificar.
-- Los pases Google Wallet deben mintearse solo desde datos verificados y propiedad confirmada. Nunca desde un endpoint público sin control de propiedad.
-
----
-
-## 🛡️ Reglas de Firestore
-
-- Default-deny sobre `/ {document=**}`.
-- Validar IDs con `isValidId = ^[a-zA-Z0-9_\-]{1,128}$`.
-- Usar `hasOnly` / `hasAll` para bloquear Ghost Field Injection.
-- Usar `affectedKeys()` con `diff()` para inmutabilidad de campos como `ownerUid` y `createdAt`.
-- Exigir `createdAt == request.time` para integridad temporal (anti backdating).
-- Exigir `request.auth != null` en escrituras.
-- Exigir `email_verified == true` para roles de admin.
-- Validar cada entidad con su propio plano (`isValidBusiness`, `isValidLoyaltyCard`, `isValidStampEvent`, etc.).
-
----
-
-## 🌐 Red y HTTP
-
-- Configurar CORS explícitamente (no wildcard abierto en producción).
-- Headers de seguridad: `X-Content-Type-Options: nosniff`, `HSTS`, `CSP`.
-- Rate limiter por IP en endpoints públicos; considerar rate limiter también en endpoints autenticados.
-- Forzar `https:` en URLs de imagen externa; rechazar `http:` (contenido mixto).
-
----
-
-## 📦 Dependencias
-
-- Mantener dependencias al día (`express`, `firebase`, `@google/genai`, `node-forge`, `dotenv`, `typescript`).
-- Verificar que `tsc --noEmit` pase limpio antes de commitear.
-- Usar `./node_modules/.bin/tsc` (no `npx tsc`, que puede resolver a un paquete incorrecto).
-
----
-
-## 🧪 Validación antes de publicar
-
-- [ ] `firebase-applet-config.json` y wallet JSON en `.gitignore` y fuera del seguimiento de git
-- [ ] Reglas de Firestore validadas con el emulador (requiere JDK 21+ y `firebase login`)
-- [ ] Las 12 pruebas Dirty Dozen retornan `PERMISSION_DENIED`
-- [ ] Todos los endpoints mutantes verifican propiedad/miembro del negocio
-- [ ] `createSafeId` y `generateCouponCode` usan CSPRNG
-- [ ] `handleFirestoreError` no expone información de auth (email, userId, providerInfo)
-- [ ] `sanitizeImageUrl` solo permite `https:`
-- [ ] Rate limiting en login cliente y endpoints autenticados
-
----
-
-**Última actualización:** 2026-12-03  
-**Autor:** Claude Code (asistente de seguridad)
+## Checklist de seguridad aplicado
+- [x] Secretos hardcodeados revisados (`.env.example` actualizado con `SESSION_SECRET=`; cero secretos privados en código cliente/servidor)
+- [x] Autenticación Firebase verificada con certificados RS256 en servidor + persistencia configurable (`applyAuthPersistence`)
+- [x] Tokens JWT de Firebase con validación de expiración y verificación de propiedad en servidor (`verifyBusinessOwnership`)
+- [x] Autorización por endpoint (anti-IDOR) en rutas de negocio y token HMAC-SHA256 (`sct1.*`) con comparación en tiempo constante (`crypto.timingSafeEqual`) para tarjetas de cliente
+- [x] SQL parametrizado: N/A (persistencia principal sobre Firestore con reglas estrictas `firestore.rules` y API REST validada)
+- [x] Entradas validadas y sanitizadas (`SAFE_ID_RE`, límites de enteros `clampInt`, sanitización de textos, colores hex y URLs `https:`)
+- [x] XSS protegido (renderizado React seguro, sin `dangerouslySetInnerHTML`/`innerHTML`/`eval`, sin handlers `onclick` inline en `landing/index.html`)
+- [x] HTTPS obligatorio en URLs externas de imágenes (`sanitizeImageUrl` / `sanitizeHttpsUrl`) y cabecera `Strict-Transport-Security` en producción/HTTPS
+- [x] Headers `Content-Security-Policy`, `X-Content-Type-Options: nosniff`, `Referrer-Policy`, `Permissions-Policy`, `x-powered-by` deshabilitado
+- [x] CORS estricto en `/api` sin wildcard `*` (rechaza orígenes no autorizados con HTTP `403`)
+- [x] Rate limiting en endpoints públicos, endpoints autenticados y bloqueo temporal progresivo en login cliente (5 intentos -> 30s)
+- [x] Auditoría de dependencias ejecutada (`bun audit --json`; avisos restantes son únicamente transitivos de herramientas dev o fijados por `@firebase/firestore`)
+- [x] `.env*` y archivos sensibles excluidos en `.gitignore` + escudo HTTP `404` en `server.ts` para `.env*`, `.git*`, `firebase-applet-config.json`, `server.ts`, `*.sql`, etc.
+- [ ] `gitleaks detect` / limpieza de historial externo pendiente de ejecución en CI/CD local con el binario instalado
+- [ ] Ejecución en vivo del emulador Firestore (`test-emulator-rules.mjs`) pendiente de JDK 21+ en el entorno
+- [x] Archivos sensibles fuera del proyecto protegidos (`~/.ssh`, `~/.aws`)

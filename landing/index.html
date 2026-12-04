@@ -85,12 +85,12 @@
   <!-- Navbar -->
   <nav class="fixed w-full z-50 top-0 start-0 border-b border-white/5 bg-black/40 backdrop-blur-md">
     <div class="max-w-7xl mx-auto px-6 h-16 flex items-center justify-between">
-      <div class="flex items-center gap-2 cursor-pointer" onclick="window.scrollTo(0,0)">
+      <button type="button" id="brand-home-btn" class="flex items-center gap-2 cursor-pointer bg-transparent border-0 p-0 text-inherit">
         <div class="w-8 h-8 bg-emerald-500 rounded-lg flex items-center justify-center shadow-lg shadow-emerald-500/30">
           <svg class="w-5 h-5 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"></path></svg>
         </div>
         <span class="font-bold text-xl tracking-tight">Sello<span class="text-emerald-400">Club</span></span>
-      </div>
+      </button>
       <div class="hidden md:flex items-center gap-8 text-sm font-medium text-muted">
         <a href="#como-funciona" class="hover:text-emerald-400 transition-colors">Cómo funciona</a>
         <a href="#features" class="hover:text-emerald-400 transition-colors">Features</a>
@@ -238,7 +238,7 @@
               <li class="flex items-center justify-center gap-2">✓ Panel básico</li>
             </ul>
           </div>
-          <a href="#" class="mt-8 btn-glass w-full py-3 rounded-xl text-center font-semibold text-white block">Empezar gratis</a>
+          <a href="#como-funciona" class="mt-8 btn-glass w-full py-3 rounded-xl text-center font-semibold text-white block">Empezar gratis</a>
         </div>
         <!-- Pro (destacado) -->
         <div class="card-glass p-8 rounded-2xl flex flex-col relative border-emerald-500/30 shadow-xl shadow-emerald-500/10">
@@ -246,7 +246,7 @@
           <div class="text-center">
             <h3 class="text-lg font-semibold">Pro</h3>
             <p class="text-xs text-muted mt-1">Para negocios en crecimiento</p>
-            <div class="mt-4 text-3xl font-bold">$12 <span class="text-sm text-muted font-normal">/mes</span></div>
+            <div class="mt-4 text-3xl font-bold">$119.000 <span class="text-sm text-muted font-normal">COP /mes</span></div>
             <ul class="mt-8 space-y-3 text-sm text-muted">
               <li class="flex items-center justify-center gap-2">✓ Negocios ilimitados</li>
               <li class="flex items-center justify-center gap-2">✓ Clientes ilimitados</li>
@@ -255,7 +255,7 @@
               <li class="flex items-center justify-center gap-2">✓ Dominio personalizado</li>
             </ul>
           </div>
-          <a href="#" class="mt-8 px-8 py-3 bg-emerald-500 hover:bg-emerald-400 w-full rounded-xl text-center font-semibold text-white block transition-all active:scale-95">Elegir Pro</a>
+          <a href="#como-funciona" class="mt-8 px-8 py-3 bg-emerald-500 hover:bg-emerald-400 w-full rounded-xl text-center font-semibold text-white block transition-all active:scale-95">Elegir Pro</a>
         </div>
         <!-- Empresa -->
         <div class="card-glass p-8 rounded-2xl flex flex-col relative">
@@ -271,7 +271,7 @@
               <li class="flex items-center justify-center gap-2">✓ Gestor dedicado</li>
             </ul>
           </div>
-          <a href="#" class="mt-8 btn-glass w-full py-3 rounded-xl text-center font-semibold text-white block">Contactar ventas</a>
+          <a href="#como-funciona" class="mt-8 btn-glass w-full py-3 rounded-xl text-center font-semibold text-white block">Contactar ventas</a>
         </div>
       </div>
     </div>
@@ -308,6 +308,11 @@
   </footer>
 
   <script>
+    const brandBtn = document.getElementById('brand-home-btn');
+    if (brandBtn) {
+      brandBtn.addEventListener('click', () => window.scrollTo({ top: 0, behavior: 'smooth' }));
+    }
+
     gsap.registerPlugin(ScrollTrigger);
 
     // Navbar scroll effect

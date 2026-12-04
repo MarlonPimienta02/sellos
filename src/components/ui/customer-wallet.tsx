@@ -54,8 +54,10 @@ export const CustomerWallet: React.FC = () => {
     savedCustomerProfile,
     registerCustomerCard,
     markNotificationRead,
+    getCardAccessToken,
     exitCustomerMode,
     authUser,
+    idToken,
     notify,
   } = useLoyalty();
 
@@ -144,11 +146,32 @@ export const CustomerWallet: React.FC = () => {
   }, [walletCards, activeCardId, deepLinkBusinessId, scannedBizCard]);
 
   const prepareGooglePass = useCallback(
-    async (card: LoyaltyCard, biz: Business): Promise<PreparedGoogleWalletPass | null> => {
+    async (
+      card: LoyaltyCard,
+      biz: Business
+    ): Promise<(PreparedGoogleWalletPass & { unauthorized?: boolean }) | null> => {
       try {
+        const cardToken = getCardAccessToken(card.id);
+        const bearer =
+          idToken || (authUser ? await authUser.getIdToken().catch(() => null) : null);
+        const headers: Record<string, string> = {
+          'Content-Type': 'application/json',
+        };
+        if (cardToken) {
+          headers['x-card-token'] = cardToken;
+        } else if (bearer) {
+          headers['Authorization'] = `Bearer ${bearer}`;
+        } else {
+          return {
+            googleWalletConfigured: false,
+            googleSaveUrl: null,
+            unauthorized: true,
+          };
+        }
+
         const resp = await fetch('/api/wallet/prepare-pass', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers,
           body: JSON.stringify({
             cardId: card.id,
             businessId: biz.id,
@@ -165,13 +188,20 @@ export const CustomerWallet: React.FC = () => {
             logoUrl: biz.logoUrl,
           }),
         });
+        if (resp.status === 401 || resp.status === 403) {
+          return {
+            googleWalletConfigured: false,
+            googleSaveUrl: null,
+            unauthorized: true,
+          };
+        }
         if (!resp.ok) return null;
         return (await resp.json()) as PreparedGoogleWalletPass;
       } catch {
         return null;
       }
     },
-    []
+    [authUser, getCardAccessToken, idToken]
   );
 
   const openGoogleWallet = useCallback(
@@ -184,6 +214,13 @@ export const CustomerWallet: React.FC = () => {
           setWalletPassNotice(
             'No se pudo conectar con el servidor de Google Wallet en este momento.'
           );
+          return;
+        }
+        if (prepared.unauthorized) {
+          setWalletPassNotice(
+            'Esta tarjeta de ejemplo no cuenta con token firmado del servidor. Registra tu propia tarjeta para generar un pase verificable de Google Wallet.'
+          );
+          notify('Registra tu tarjeta en el negocio para emitir su pase oficial.', 'info');
           return;
         }
 

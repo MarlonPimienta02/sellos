@@ -29,9 +29,12 @@ import {
   InputGroupInput,
 } from '@/components/ui/sign-in-3-utils/input-group';
 import { animateRiseIn, animateStaggerChildren } from '@/lib/motion';
+import { applyAuthPersistence } from '@/lib/firebase';
 
 type AuthMode = 'login' | 'register';
 type CredentialMethod = 'email' | 'phone';
+const MAX_LOGIN_ATTEMPTS = 5;
+const LOCKOUT_SECONDS = 30;
 
 export function SignIn() {
   const id = useId();
@@ -62,6 +65,28 @@ export function SignIn() {
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [formInfo, setFormInfo] = useState<string | null>(null);
+  const [failedAttempts, setFailedAttempts] = useState(0);
+  const [lockedUntilMs, setLockedUntilMs] = useState<number | null>(null);
+  const [lockRemainingSec, setLockRemainingSec] = useState(0);
+
+  useEffect(() => {
+    if (!lockedUntilMs) {
+      setLockRemainingSec(0);
+      return;
+    }
+    const updateRemaining = () => {
+      const remaining = Math.max(0, Math.ceil((lockedUntilMs - Date.now()) / 1000));
+      setLockRemainingSec(remaining);
+      if (remaining <= 0) {
+        setLockedUntilMs(null);
+        setFailedAttempts(0);
+        setFormError(null);
+      }
+    };
+    updateRemaining();
+    const timer = window.setInterval(updateRemaining, 1000);
+    return () => window.clearInterval(timer);
+  }, [lockedUntilMs]);
 
   useEffect(() => {
     const anims = animateStaggerChildren(leftColRef.current, '[data-iris-animate]', 40, 55);
@@ -73,11 +98,20 @@ export function SignIn() {
   }, []);
 
   const handleOAuth = async (providerFn: () => Promise<void>) => {
+    if (lockedUntilMs && lockedUntilMs > Date.now()) {
+      setFormError(
+        `Demasiados intentos fallidos. Espera ${Math.max(1, Math.ceil((lockedUntilMs - Date.now()) / 1000))}s antes de continuar.`
+      );
+      return;
+    }
     setFormError(null);
     setFormInfo(null);
     setSubmitting(true);
     try {
+      await applyAuthPersistence(rememberSession);
       await providerFn();
+      setFailedAttempts(0);
+      setLockedUntilMs(null);
     } catch (err) {
       setFormError(err instanceof Error ? err.message : 'No se pudo iniciar sesión.');
     } finally {
@@ -87,11 +121,17 @@ export function SignIn() {
 
   const handleCredentialsSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (lockedUntilMs && lockedUntilMs > Date.now()) {
+      const waitSec = Math.max(1, Math.ceil((lockedUntilMs - Date.now()) / 1000));
+      setFormError(`Demasiados intentos fallidos. Espera ${waitSec}s antes de intentar de nuevo.`);
+      return;
+    }
     setFormError(null);
     setFormInfo(null);
     setSubmitting(true);
 
     try {
+      await applyAuthPersistence(rememberSession);
       if (method === 'email') {
         if (mode === 'login') {
           await signInWithEmail(email, password);
@@ -105,8 +145,19 @@ export function SignIn() {
           await signUpWithPhone(displayName, phone, password);
         }
       }
+      setFailedAttempts(0);
+      setLockedUntilMs(null);
     } catch (err) {
-      setFormError(err instanceof Error ? err.message : 'No se pudo completar el acceso.');
+      const nextAttempts = failedAttempts + 1;
+      setFailedAttempts(nextAttempts);
+      if (nextAttempts >= MAX_LOGIN_ATTEMPTS) {
+        setLockedUntilMs(Date.now() + LOCKOUT_SECONDS * 1000);
+        setFormError(
+          `Demasiados intentos fallidos. Acceso bloqueado temporalmente por ${LOCKOUT_SECONDS}s.`
+        );
+      } else {
+        setFormError(err instanceof Error ? err.message : 'No se pudo completar el acceso.');
+      }
     } finally {
       setSubmitting(false);
     }
@@ -362,12 +413,19 @@ export function SignIn() {
                 </div>
               )}
 
-              <FancyButton type="submit" size="lg" className="w-full" disabled={submitting}>
-                {submitting
-                  ? 'Procesando...'
-                  : mode === 'login'
-                    ? 'Iniciar sesión'
-                    : 'Registrar cuenta de Negocio'}
+              <FancyButton
+                type="submit"
+                size="lg"
+                className="w-full"
+                disabled={submitting || lockRemainingSec > 0}
+              >
+                {lockRemainingSec > 0
+                  ? `Espera ${lockRemainingSec}s...`
+                  : submitting
+                    ? 'Procesando...'
+                    : mode === 'login'
+                      ? 'Iniciar sesión'
+                      : 'Registrar cuenta de Negocio'}
               </FancyButton>
             </FieldGroup>
           </form>

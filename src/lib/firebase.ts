@@ -1,5 +1,12 @@
 import { initializeApp } from 'firebase/app';
-import { getAuth, GoogleAuthProvider, OAuthProvider } from 'firebase/auth';
+import {
+  browserLocalPersistence,
+  browserSessionPersistence,
+  getAuth,
+  GoogleAuthProvider,
+  OAuthProvider,
+  setPersistence,
+} from 'firebase/auth';
 import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
 
@@ -7,6 +14,14 @@ const app = initializeApp(firebaseConfig);
 export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
 export const auth = getAuth(app);
 auth.languageCode = 'es';
+
+export async function applyAuthPersistence(remember: boolean): Promise<void> {
+  try {
+    await setPersistence(auth, remember ? browserLocalPersistence : browserSessionPersistence);
+  } catch {
+    // Ignore storage persistence restriction errors in sandboxed iframes
+  }
+}
 
 export const googleProvider = new GoogleAuthProvider();
 export const appleProvider = new OAuthProvider('apple.com');
@@ -38,6 +53,16 @@ export function translateAuthError(error: unknown): string {
   switch (code) {
     case 'auth/operation-not-allowed':
       return 'Este método de acceso aún no está habilitado en Firebase Console (Authentication → Sign-in method).';
+    case 'auth/unauthorized-domain': {
+      const host = typeof window !== 'undefined' ? window.location.hostname : '';
+      return host
+        ? `El dominio "${host}" no está autorizado en Firebase Authentication (Settings → Authorized domains). Agrégalo en Firebase Console o inicia sesión con Correo / Número celular.`
+        : 'Este dominio no está autorizado en Firebase Authentication (Settings → Authorized domains).';
+    }
+    case 'auth/popup-blocked':
+      return 'El navegador bloqueó la ventana emergente. Permite popups para este sitio o inicia sesión con Correo / Número celular.';
+    case 'auth/cancelled-popup-request':
+      return 'Se canceló la solicitud de ventana emergente. Intenta de nuevo.';
     case 'auth/email-already-in-use':
       return 'Ya existe una cuenta registrada con este correo o número celular.';
     case 'auth/invalid-credential':

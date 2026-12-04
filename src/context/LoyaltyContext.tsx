@@ -88,6 +88,7 @@ const LOCAL_OFFLINE_QUEUE_KEY = 'selloclub_offline_queue_v1';
 const LOCAL_REFERRALS_KEY = 'selloclub_local_referrals_v1';
 const LOCAL_NOTIFS_KEY = 'selloclub_local_notifs_v1';
 const LOCAL_COUPONS_KEY = 'selloclub_local_coupons_v1';
+const LOCAL_CARD_TOKENS_KEY = 'selloclub_card_tokens_v1';
 const DAY_MS = 24 * 60 * 60 * 1000;
 const VISIT_COOLDOWN_MS = 15_000;
 
@@ -122,6 +123,20 @@ function saveJsonStorage<T>(key: string, val: T) {
   } catch {
     // Ignore quota issues
   }
+}
+
+function getStoredCardToken(cardId: string): string | undefined {
+  if (!cardId) return undefined;
+  const map = loadJsonStorage<Record<string, string>>(LOCAL_CARD_TOKENS_KEY, {});
+  const tok = map[cardId];
+  return typeof tok === 'string' && tok.length > 0 ? tok : undefined;
+}
+
+function saveStoredCardToken(cardId: string, token: string) {
+  if (!cardId || !token) return;
+  const map = loadJsonStorage<Record<string, string>>(LOCAL_CARD_TOKENS_KEY, {});
+  map[cardId] = token;
+  saveJsonStorage(LOCAL_CARD_TOKENS_KEY, map);
 }
 
 export function getBusinessTrialInfo(biz: Business): BusinessTrialInfo {
@@ -350,6 +365,7 @@ export interface LoyaltyContextValue {
   }>;
   validateCouponCode: (code: string, businessId?: string) => Promise<RewardCoupon>;
   markNotificationRead: (notificationId: string) => Promise<void>;
+  getCardAccessToken: (cardId: string) => string | undefined;
   toastMessage: { text: string; type: 'success' | 'info' | 'error' } | null;
   notify: (text: string, type?: 'success' | 'info' | 'error') => void;
 }
@@ -1012,21 +1028,39 @@ export const LoyaltyProvider: React.FC<{ children: React.ReactNode }> = ({ child
     };
   }, [authReady, authUser, profile?.isAdmin, selectedBusiness]);
 
-  // Hydrate public notifications/coupons/referrals from backend REST API for customer & business parity
+  // Hydrate notifications/coupons/referrals from backend REST API using verified Bearer or Card Token
   useEffect(() => {
-    const bizIdForFetch =
-      isCustomerMode
-        ? deepLinkBusinessId || localCards[0]?.businessId || ''
-        : selectedBusiness?.id || '';
+    const activeWalletCard =
+      (deepLinkBusinessId
+        ? localCards.find((c) => c.businessId === deepLinkBusinessId)
+        : null) || localCards[0];
+    const bizIdForFetch = isCustomerMode
+      ? deepLinkBusinessId || activeWalletCard?.businessId || ''
+      : selectedBusiness?.id || '';
     if (!bizIdForFetch || !isOnline) return;
 
     let cancelled = false;
     const syncFromBackend = async () => {
       try {
+        const headers: Record<string, string> = {};
+        let cardQuery = '';
+        if (isCustomerMode) {
+          const matchingCard =
+            localCards.find((c) => c.businessId === bizIdForFetch) || activeWalletCard;
+          const cardToken = matchingCard ? getStoredCardToken(matchingCard.id) : undefined;
+          if (!matchingCard || !cardToken) return;
+          headers['x-card-token'] = cardToken;
+          cardQuery = `&cardId=${encodeURIComponent(matchingCard.id)}`;
+        } else {
+          if (!authUser) return;
+          headers['Authorization'] = `Bearer ${await authUser.getIdToken()}`;
+        }
+
+        const qs = `businessId=${encodeURIComponent(bizIdForFetch)}${cardQuery}`;
         const [refsRes, couponsRes, notifsRes] = await Promise.all([
-          fetch(`/api/referrals/stats?businessId=${encodeURIComponent(bizIdForFetch)}`).catch(() => null),
-          fetch(`/api/coupons?businessId=${encodeURIComponent(bizIdForFetch)}`).catch(() => null),
-          fetch(`/api/notifications?businessId=${encodeURIComponent(bizIdForFetch)}`).catch(() => null),
+          fetch(`/api/referrals/stats?${qs}`, { headers }).catch(() => null),
+          fetch(`/api/coupons?${qs}`, { headers }).catch(() => null),
+          fetch(`/api/notifications?${qs}`, { headers }).catch(() => null),
         ]);
         if (cancelled) return;
 
@@ -1077,7 +1111,7 @@ export const LoyaltyProvider: React.FC<{ children: React.ReactNode }> = ({ child
     return () => {
       cancelled = true;
     };
-  }, [deepLinkBusinessId, isCustomerMode, isOnline, localCards, selectedBusiness?.id]);
+  }, [authUser, deepLinkBusinessId, isCustomerMode, isOnline, localCards, selectedBusiness?.id]);
 
   // Admin cross-business cards & stamps rollup (for Admin metrics & Reward Conversion table)
   useEffect(() => {
@@ -1680,7 +1714,13 @@ export const LoyaltyProvider: React.FC<{ children: React.ReactNode }> = ({ child
           const data = (await resp.json()) as {
             card?: LoyaltyCard;
             referral?: ReferralRecord | null;
+            cardAccessToken?: string;
           };
+          if (data.card?.id && data.cardAccessToken) {
+            saveStoredCardToken(data.card.id, data.cardAccessToken);
+          } else if (data.cardAccessToken) {
+            saveStoredCardToken(newCard.id, data.cardAccessToken);
+          }
           if (data.referral) {
             newCard.referredByCardId = data.referral.referrerCardId;
             setLocalReferrals((prev) => {
@@ -2852,20 +2892,38 @@ export const LoyaltyProvider: React.FC<{ children: React.ReactNode }> = ({ child
     [authUser, firestoreCards, firestoreCoupons, localCoupons, notify, selectedBusiness?.id]
   );
 
-  const markNotificationRead = useCallback(async (notificationId: string) => {
-    setLocalNotifications((prev) => {
-      const next = prev.map((n) => (n.id === notificationId ? { ...n, isRead: true } : n));
-      saveJsonStorage(LOCAL_NOTIFS_KEY, next);
-      return next;
-    });
-    try {
-      await fetch(`/api/notifications/${encodeURIComponent(notificationId)}/read`, {
-        method: 'PATCH',
+  const getCardAccessToken = useCallback((cardId: string) => getStoredCardToken(cardId), []);
+
+  const markNotificationRead = useCallback(
+    async (notificationId: string) => {
+      const target = [...firestoreNotifications, ...localNotifications].find(
+        (n) => n.id === notificationId
+      );
+      setLocalNotifications((prev) => {
+        const next = prev.map((n) => (n.id === notificationId ? { ...n, isRead: true } : n));
+        saveJsonStorage(LOCAL_NOTIFS_KEY, next);
+        return next;
       });
-    } catch {
-      // Offline safe
-    }
-  }, []);
+      try {
+        const headers: Record<string, string> = {};
+        const cardToken = target?.cardId ? getStoredCardToken(target.cardId) : undefined;
+        if (cardToken) {
+          headers['x-card-token'] = cardToken;
+        } else if (authUser) {
+          headers['Authorization'] = `Bearer ${await authUser.getIdToken()}`;
+        } else {
+          return;
+        }
+        await fetch(`/api/notifications/${encodeURIComponent(notificationId)}/read`, {
+          method: 'PATCH',
+          headers,
+        });
+      } catch {
+        // Offline safe
+      }
+    },
+    [authUser, firestoreNotifications, localNotifications]
+  );
 
   // Merge Firestore + local synced state without duplicates
   const referrals = useMemo(() => {
@@ -3018,6 +3076,7 @@ export const LoyaltyProvider: React.FC<{ children: React.ReactNode }> = ({ child
     processReferralScan,
     validateCouponCode,
     markNotificationRead,
+    getCardAccessToken,
     toastMessage,
     notify,
   };
